@@ -419,10 +419,18 @@
 <script src="https://code.jquery.com/jquery-3.7.1.js" integrity="sha256-eKhayi8LEQwp4NKxN+CfCh+3qOVUtJn3QNZ0TciWLP4=" crossorigin="anonymous"></script>
 <script src="js/global/utils.js?v=26102026"></script>
 <script src="js/global/modals.js?v=27112026"></script>
-<script src="js/global/vehiculos.js?v=04112026b"></script>
+<script src="js/global/vehiculos.js?v=30112026"></script>
 <script src="js/global/gas.js?v=26102026"></script>
 <script src="js/mess-ds.js"></script>
 <script type="text/javascript">
+    // Sesión caducada: cualquier endpoint (includes/api_bootstrap.php) responde
+    // sesion = 'caducada' y aquí se cierra la sesión, aunque la página llevara horas abierta.
+    $(document).ajaxComplete(function (e, xhr) {
+        var r = xhr && xhr.responseJSON;
+        if (!r) { try { r = JSON.parse(xhr.responseText); } catch (err) { return; } }
+        if (r && r.sesion === 'caducada') window.location.assign('logout');
+    });
+
     $(document).ready(function () {
         obtenerCoordenadas();
         verificarPermisoUbicacion();

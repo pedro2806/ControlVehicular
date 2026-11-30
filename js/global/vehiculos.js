@@ -228,11 +228,6 @@ function evaluarValidaciones(data) {
 var vehiculosEstado = {};
 var vehiculosDocsCargados = false;
 
-function syncCookieNoEmpleado() {
-    var v = getCookie('noEmpleadoL') || getCookie('noEmpleado');
-    if (v) document.cookie = 'noEmpleado=' + encodeURIComponent(v) + '; path=/; SameSite=Lax';
-}
-
 function evaluarDocs(v) {
     var docs = ['licencia', 'tarjeta_circulacion', 'refrendo_actual', 'seguro_vehiculo', 'verificacion_vigente'];
     var total = docs.length;

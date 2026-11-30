@@ -54,6 +54,18 @@ register_shutdown_function(function () {
 // bootstrap, que manda cabeceras JSON.
 require_once __DIR__ . '/sesion_cookies.php';
 
+// Sesión caducada a medias: no se atiende la petición. sesion = 'caducada' lo detecta el
+// manejador global de encabezado.php, que cierra la sesión (logout). Sin esto, lo que se
+// guardaba quedaba con id_usuario 0 (ver includes/sesion_caducada.php).
+require_once __DIR__ . '/sesion_caducada.php';
+if (sesionCaducada()) {
+    http_response_code(401);
+    $msgSesion = 'Tu sesión caducó. Vuelve a iniciar sesión.';
+    echo json_encode(['success' => false, 'status' => 'error', 'sesion' => 'caducada',
+                      'error' => $msgSesion, 'message' => $msgSesion], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 /**
  * Consulta un acceso especial de ctrlVehicular para un empleado.
  *
@@ -89,40 +101,6 @@ function accesoEspecial($conn, $noEmpleado, $opcion) {
 /** Atajo cuando solo importa si tiene el acceso, sin el filtro de inf_adicional. */
 function tieneAccesoEspecial($conn, $noEmpleado, $opcion) {
     return accesoEspecial($conn, $noEmpleado, $opcion)['tiene'];
-}
-
-/**
- * id_usuario (el de RRHH) de quien hace la petición.
- *
- * Sale de la cookie (id_usuarioL, normalizada en sesion_cookies.php) y, si ya no está, del
- * noEmpleado. Las cookies de id caducan ~28 h después del login, pero noEmpleado puede
- * seguir viva (inicio.php la reescribe sin caducidad en syncCookieNoEmpleado), y con ella se
- * pasa la guarda de la vista y la revisión de permisos: se guardaba id 0. Es la causa
- * probable de las recargas de gas con "Resolvió: S/R" del 18 al 24/11/2026.
- *
- * @return int 0 si no se puede saber (p. ej. altas sin id en RRHH).
- */
-function idUsuarioSesion($conn) {
-    $id = intval($_COOKIE['id_usuario'] ?? 0);
-    if ($id > 0) return $id;
-
-    $ne = intval($_COOKIE['noEmpleado'] ?? 0);
-    if ($ne <= 0) return 0;
-    $neTxt = (string) $ne;   // noEmpleado es varchar en RRHH
-
-    $stmt = $conn->prepare(
-        "SELECT id_usuario FROM mess_rrhh.usuarios
-          WHERE noEmpleado = ? AND id_usuario > 0
-          ORDER BY estatus = 1 DESC, id DESC
-          LIMIT 1"
-    );
-    if (!$stmt) { error_log("idUsuarioSesion: prepare falló - " . $conn->error); return 0; }
-    $stmt->bind_param("s", $neTxt);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
-    $stmt->close();
-
-    return $row ? intval($row['id_usuario']) : 0;
 }
 
 /**

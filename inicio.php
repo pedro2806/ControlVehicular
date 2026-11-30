@@ -226,7 +226,6 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
                 resp.vehiculos.forEach(function(v){
                     var idv = parseInt(v.id_vehiculo, 10) || 0;
                     if (!idv) return;
-                    syncCookieNoEmpleado();
 
                     $.ajax({
                         url: 'acciones_qr.php',

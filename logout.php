@@ -9,9 +9,11 @@
 // de loginMaster y viven en path=/: se respetan porque el destino es el inicio
 // del hub, donde el usuario sigue logueado.
 
-// CV escribe sus cookies sin path (quedan en /ControlVehicular), pero
-// js/global/vehiculos.js sincroniza 'noEmpleado' en path=/ y ese es el que usa
-// el guard de las vistas: hay que matar ambos o la sesión no se cierra.
+// CV escribe sus cookies sin path (quedan en /ControlVehicular). Hasta el
+// 30/11/2026, inicio.php además copiaba 'noEmpleado' a path=/ sin caducidad
+// (syncCookieNoEmpleado): los navegadores que la traen todavía la mandan, así que
+// se borran los dos paths o la sesión no se cierra. También es el destino de una
+// sesión caducada a medias (includes/sesion_caducada.php).
 $cookies = array(
     'id_usuario', 'nombredelusuario', 'noEmpleado', 'rol',
     'gps', 'SesionLogin', 'navSesion', 'antiguedad', 'diasD'

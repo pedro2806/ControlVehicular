@@ -4,6 +4,15 @@
         echo '<script>window.location.assign("index")</script>';
     }
 
+    // Sesión caducada a medias (noEmpleado sin cookie de id): se cierra completa en vez de
+    // dejar trabajar a alguien que el sistema ya no sabe quién es.
+    require_once __DIR__ . '/includes/sesion_caducada.php';
+    if (sesionCaducada()) {
+        if (!headers_sent()) header('Location: logout');
+        else echo '<script>window.location.assign("logout")</script>';
+        exit;
+    }
+
     // Una sola consulta trae todos los accesos especiales del usuario.
     // Cada item del menu lee de $accesos[...] en vez de hacer un fetch.
     $accesos = [];

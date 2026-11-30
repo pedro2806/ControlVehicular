@@ -19,7 +19,9 @@
  *                                Sin `mes`, el mes pasado. Salen de la foto guardada del mes (se
  *                                genera una sola vez, la primera vez que se pide); los km son los
  *                                de la regla única (sqlKmMessCheckin) y b4 no los recalcula.
- *   publicar   {accion, mes, analisis: [{id_vehiculo, resumen?, alertas: [{nivel, texto, detalle?}]}]}
+ *                                Cada carga trae registrada: cuándo se capturó en CV (una
+ *                                carga capturada tarde no pudo frenar los check-ins de en medio).
+ *   publicar  {accion, mes, analisis: [{id_vehiculo, resumen?, alertas: [{nivel, texto, detalle?}]}]}
  *              → guarda (o reemplaza) el análisis de esos vehículos en ese mes. Todo o nada: si
  *                un renglón no es válido no se guarda ninguno. nivel de cada alerta: 'rojo' o
  *                'ambar'; texto es el título (hasta 500) y detalle, la explicación (opcional, hasta

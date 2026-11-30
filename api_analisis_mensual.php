@@ -6,7 +6,7 @@
  * los números.
  *
  * Autenticación: token en el encabezado `X-Api-Token` (o en el campo `token` del cuerpo).
- * El token vive en config_analisis.php (fuera de git; ver config_analisis.example.php). No se
+ * Cada agente tiene el suyo, en config_analisis.php (fuera de git; ver config_analisis.example.php). No se
  * usa `Authorization: Bearer` porque en cPanel ese encabezado no siempre llega a PHP. Nunca en
  * la URL: quedaría en los logs de Apache.
  *
@@ -43,12 +43,26 @@ function responder(int $codigo, array $cuerpo): void {
     exit;
 }
 
-// ----- Configuración y token
+// ----- Configuración y tokens
+// Un token por agente (30/11/2026): 'tokens' => [autor => token]. El autor es el que se guarda
+// en lo que publica ese agente, y a cada uno se le quita el acceso sin tocar a los demás. El
+// formato anterior ('token' + 'autor', un solo agente) se sigue aceptando.
 $cfgArchivo = __DIR__ . '/config_analisis.php';
 $cfg = is_file($cfgArchivo) ? include $cfgArchivo : [];
-$tokenEsperado = is_array($cfg) ? (string) ($cfg['token'] ?? '') : '';
-$autor = is_array($cfg) ? substr((string) ($cfg['autor'] ?? 'b4'), 0, 30) : 'b4';
-if (strlen($tokenEsperado) < 32) {
+$tokensPorAutor = [];
+if (is_array($cfg)) {
+    if (is_array($cfg['tokens'] ?? null)) {
+        $tokensPorAutor = $cfg['tokens'];
+    } elseif (isset($cfg['token'])) {
+        $tokensPorAutor = [(string) ($cfg['autor'] ?? 'b4') => $cfg['token']];
+    }
+}
+$tokensValidos = [];   // [[autor, token]]; los de menos de 32 caracteres no cuentan
+foreach ($tokensPorAutor as $aut => $tok) {
+    $aut = substr(trim((string) $aut), 0, 30);
+    if ($aut !== '' && is_string($tok) && strlen($tok) >= 32) $tokensValidos[] = [$aut, $tok];
+}
+if (!$tokensValidos) {
     responder(503, ['status' => 'error', 'message' => 'La API no está configurada (config_analisis.php).']);
 }
 
@@ -66,7 +80,13 @@ if (stripos((string) ($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json') !== f
 }
 
 $token = (string) ($_SERVER['HTTP_X_API_TOKEN'] ?? ($entrada['token'] ?? ''));
-if ($token === '' || !hash_equals($tokenEsperado, $token)) {
+$autor = null;   // el agente dueño del token
+if ($token !== '') {
+    foreach ($tokensValidos as $par) {   // se comparan todos, sin cortar al encontrarlo
+        if (hash_equals($par[1], $token) && $autor === null) $autor = $par[0];
+    }
+}
+if ($autor === null) {
     responder(401, ['status' => 'error', 'message' => 'Token inválido.']);
 }
 
@@ -205,7 +225,8 @@ if ($accion === 'publicar') {
 
     $porNivel = ['rojo' => 0, 'ambar' => 0, 'verde' => 0];
     foreach ($filas as $f) $porNivel[$f[1]]++;
-    responder(200, ['status' => 'success', 'mes' => $infoMes, 'guardados' => count($filas), 'por_nivel' => $porNivel]);
+    responder(200, ['status' => 'success', 'mes' => $infoMes, 'autor' => $autor,
+                    'guardados' => count($filas), 'por_nivel' => $porNivel]);
 }
 
 responder(400, ['status' => 'error', 'message' => 'Acción no reconocida. Usa mes, publicar o publicado.']);

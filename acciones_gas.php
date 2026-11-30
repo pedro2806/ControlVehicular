@@ -1013,13 +1013,15 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
     if ($accion == 'solicitarReposicionGas') {
         $id_vehiculo_req = isset($_POST['id_vehiculo']) ? intval($_POST['id_vehiculo']) : 0;
         $noEmp           = $_COOKIE['noEmpleado'] ?? '';
+        // Con respaldo en noEmpleado si la cookie del id ya caducó (ver idUsuarioSesion).
+        $idSolicitante   = idUsuarioSesion($conn);
 
         // Todas las reglas (una abierta a la vez, tarjeta no llena, quién puede pedirla)
         // viven en evaluarReposicion(). La de "una a la vez" salió de pruebas: se mandaban
         // varias seguidas porque nada cambiaba en pantalla y el encargado recibía correos
         // duplicados de la misma tarjeta. La barrera tiene que estar aquí y no solo en la
         // vista: el botón se puede reactivar desde el navegador.
-        $evaluacion = evaluarReposicion($conn, $id_vehiculo_req, $id_usuario);
+        $evaluacion = evaluarReposicion($conn, $id_vehiculo_req, $idSolicitante);
         if (!$evaluacion['puede']) {
             echo json_encode([
                 'status'  => 'error',
@@ -1157,7 +1159,6 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         // La solicitud se PERSISTE antes de enviar el correo. Hasta ahora solo se mandaba
         // el aviso y no quedaba rastro: no se podía saber cuántas había pendientes, quién
         // las resolvió ni cuándo. Es lo que alimenta la vista de validación.
-        $idSolicitante = intval($_COOKIE['id_usuario'] ?? 0);
         $stmtSol = $conn->prepare(
             "INSERT INTO solicitudes_gas
                 (id_vehiculo, id_usuario, saldo_solicitud, km_actual, km_recorrido, estatus, fecha)
@@ -1355,7 +1356,9 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         // Se resuelve lo que sigue abierto: PENDIENTE o PARCIAL (esta última justamente
         // para poder abonarle el resto). Evita que dos personas la cambien dos veces o
         // que se reabra algo ya cerrado.
-        $idResuelve = intval($_COOKIE['id_usuario'] ?? 0);
+        // Con respaldo en noEmpleado: con la cookie del id caducada se guardaba 0 y la
+        // solicitud salía con "Resolvió: S/R" (ver idUsuarioSesion).
+        $idResuelve = idUsuarioSesion($conn);
         // COALESCE: sin fecha editada ($fechaResuelto null) queda NOW().
         $stmt = $conn->prepare(
             "UPDATE solicitudes_gas

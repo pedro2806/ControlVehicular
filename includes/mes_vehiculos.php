@@ -93,7 +93,8 @@ const SQL_FECHA_LECTURA_CARGA = "CASE WHEN DATE(cg.fecha_registro) = cg.fecha_ca
  *   km.avance_lecturas  final − inicial. Si es mayor que odometro hubo tramos descartados
  *                       (negativos o de más de KM_VIAJE_MAX), que cuentan 0.
  *   checkins[]          con su tramo, días desde el check-in anterior y km Mess / personal
- *   cargas[]            con la hora de lectura (sin_hora = la carga no guardó hora)
+ *   cargas[]            con la hora de lectura (sin_hora = la carga no guardó hora); filasMes()
+ *                       les agrega registrada, cuándo se capturó en CV
  *   lectura_anterior    última lectura de km (check-in o carga) antes del mes
  *   ultima_carga_al_cierre  última carga con km hasta el último día del mes
  */
@@ -335,12 +336,36 @@ function asegurarMesGenerado(mysqli $conn, array $mes, array $ids = []): int {
     }
 }
 
+/** $arr con $nuevo insertado justo después de la clave $despues (al final si no está). */
+function insertarDespues(array $arr, string $despues, array $nuevo): array {
+    $pos = array_search($despues, array_keys($arr), true);
+    return $pos === false ? $arr + $nuevo
+         : array_slice($arr, 0, $pos + 1, true) + $nuevo + array_slice($arr, $pos + 1, null, true);
+}
+
+/** Cuándo se capturó cada carga en CV (carga_gasolina.fecha_registro), por id. */
+function registroCargas(mysqli $conn, array $ids): array {
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), function ($i) { return $i > 0; })));
+    if (!$ids) return [];
+    list($in, $t) = inEnteros($ids);
+    $res = [];
+    foreach (filasPreparadas($conn, "SELECT id, fecha_registro FROM carga_gasolina WHERE id IN ($in)", $t, $ids) as $f) {
+        $res[(int) $f['id']] = $f['fecha_registro'];
+    }
+    return $res;
+}
+
 /**
  * Filas guardadas del mes, por id_vehiculo: datos (foto), datos_actualizado y analisis (null
  * mientras b4 no publique). Sin $ids, todo el mes.
  *
- * datos.anio (año del vehículo, 25/11/2026: b4 lo usa para juzgar el consumo de gasolina) se
- * toma del inventario al leer, no de la foto: así lo traen también los meses ya generados.
+ * Dos datos se toman al leer y no de la foto, para que los traigan también los meses ya
+ * generados:
+ *   datos.anio  año del vehículo (25/11/2026: b4 lo usa para juzgar el consumo de gasolina).
+ *   datos.cargas[].registrada  cuándo se capturó la carga en CV (30/11/2026). No siempre es
+ *               cuando se hizo (fecha): una carga capturada días después no existía al hacer
+ *               los check-ins de en medio, así que no pudo frenar un km menor (UMD269K, octubre
+ *               2026: carga del 26/10 capturada el 05/11). b4 marca esos "km que baja" aparte.
  */
 function filasMes(mysqli $conn, array $mes, array $ids = []): array {
     $sql = "SELECT a.id_vehiculo, a.datos, a.datos_actualizado, a.nivel, a.resumen, a.alertas, a.autor, a.publicado,
@@ -357,15 +382,25 @@ function filasMes(mysqli $conn, array $mes, array $ids = []): array {
         $tipos .= $t;
         $params = array_merge($params, $ids);
     }
-    $res = [];
+    $filas = [];
+    $idsCarga = [];
     foreach (filasPreparadas($conn, $sql, $tipos, $params) as $f) {
-        $datos = json_decode((string) $f['datos'], true);
-        if (!is_array($datos)) continue;
+        $f['datos'] = json_decode((string) $f['datos'], true);
+        if (!is_array($f['datos'])) continue;
+        $filas[] = $f;
+        foreach ($f['datos']['cargas'] ?? [] as $c) $idsCarga[] = (int) ($c['id'] ?? 0);
+    }
+    $registro = registroCargas($conn, $idsCarga);
+
+    $res = [];
+    foreach ($filas as $f) {
+        $datos = $f['datos'];
         // anio va justo después de modelo, para que se lea junto a marca y modelo.
-        $anio = $f['anio'] === null ? null : (int) $f['anio'];
-        $pos = array_search('modelo', array_keys($datos), true);
-        $datos = $pos === false ? $datos + ['anio' => $anio]
-               : array_slice($datos, 0, $pos + 1, true) + ['anio' => $anio] + array_slice($datos, $pos + 1, null, true);
+        $datos = insertarDespues($datos, 'modelo', ['anio' => $f['anio'] === null ? null : (int) $f['anio']]);
+        // registrada va junto a la fecha de la carga. null si la carga ya no existe.
+        foreach ($datos['cargas'] ?? [] as $i => $c) {
+            $datos['cargas'][$i] = insertarDespues($c, 'sin_hora', ['registrada' => $registro[(int) ($c['id'] ?? 0)] ?? null]);
+        }
         $alertas = json_decode((string) $f['alertas'], true);
         $res[(int) $f['id_vehiculo']] = [
             'datos'       => $datos,

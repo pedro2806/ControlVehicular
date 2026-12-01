@@ -688,6 +688,14 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         $pagosNum = is_numeric($pagos) ? (float)$pagos : 0;
         $saldoNum = is_numeric($saldo) ? (float)$saldo : ($montoNum - $pagosNum);
 
+        // Tope por carga: el crédito de la tarjeta es de $4,000, así que un importe mayor
+        // es un error de captura (30/11/2026 se registró una de $12,000). gas.js tiene el
+        // mismo tope; aquí se repite porque el front no es la única vía para llegar.
+        if ($pagosNum > 4000) {
+            echo json_encode(["status" => "error", "message" => "El importe de la carga no puede ser mayor a $4,000."]);
+            exit;
+        }
+
         // Ciclo de tarjeta al que pertenece esta carga. Si el monto viene por encima del
         // saldo del ciclo abierto, resolverCicloParaCarga() abre uno nuevo solo.
         // $fechaLimpia ya viene con hora. Antes era solo Y-m-d y aquí se le pegaba

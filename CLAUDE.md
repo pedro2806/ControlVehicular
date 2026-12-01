@@ -102,6 +102,7 @@ En RRHH hay ids compartidos por dos personas (112, 141, 376, 539 y el relleno 99
 Desde el rediseño de julio 2026 el stack visual es **solo Bootstrap 5.3** (`data-bs-toggle`, `data-bs-target`) + Font Awesome 6 + `css/mess-ds.css`:
 
 - `css/mess-ds.css` — design system MESS (portado de `Tickets/css/estilos.css`). Tokens CSS en `:root` y `body.theme-dark` (dark mode). **Nunca hex hardcoded en componentes nuevos — usar `var(--accent)`, `var(--text)`, etc.**
+- `js/global/*.js` se cargan desde `encabezado.php` con `?v=fecha`: al modificar uno, subir su `?v=` a la fecha del día o los navegadores siguen con la copia en caché.
 - `js/mess-ds.js` — toggle del sidebar y del tema (clave localStorage `mess-theme`, compartida entre sistemas MESS). Se carga desde `encabezado.php`.
 - El anti-flash del tema oscuro vive al inicio de `menu.php`.
 - Se conserva la estructura DOM de SB-Admin-2 (`#wrapper > #accordionSidebar + #content-wrapper > #content > .topbar`), pero `sb-admin-2.css/js` ya **no** se cargan. Hay una capa de compatibilidad BS4 en mess-ds.css (`ml-*`/`mr-*`, `font-weight-bold`, `text-gray-*`); no usar esas clases en código nuevo.

@@ -158,6 +158,16 @@ function registrarGas(kmConfirmado) {
         return;
     }
 
+    // Tope por carga: el crédito de la tarjeta es de $4,000; más que eso es un error de
+    // captura (30/11/2026 se registró una de $12,000). El servidor valida lo mismo.
+    // Se limpia igual que en calcularSaldo() por si escribieron "$" o comas.
+    var pagosNum = parseFloat($('#pagos').val().replace(/[^0-9.-]+/g, ''));
+    if (pagosNum > 4000) {
+        Swal.fire({ icon: 'warning', title: 'Importe inválido', text: 'El importe de la carga no puede ser mayor a $4,000.', confirmButtonText: 'Aceptar' })
+            .then(function () { $('#pagos').trigger('focus').trigger('select'); });
+        return;
+    }
+
     if (parseFloat($('#kmActualGas').val()) < 0) {
         Swal.fire({ icon: 'warning', title: 'Km inválido', text: 'El kilometraje no puede ser negativo.', confirmButtonText: 'Aceptar' });
         return;

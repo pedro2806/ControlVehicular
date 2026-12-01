@@ -420,7 +420,7 @@
 <script src="js/global/utils.js?v=26102026"></script>
 <script src="js/global/modals.js?v=27112026"></script>
 <script src="js/global/vehiculos.js?v=30112026"></script>
-<script src="js/global/gas.js?v=26102026"></script>
+<script src="js/global/gas.js?v=01122026"></script>
 <script src="js/mess-ds.js"></script>
 <script type="text/javascript">
     // Sesión caducada: cualquier endpoint (includes/api_bootstrap.php) responde

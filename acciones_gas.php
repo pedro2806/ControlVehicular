@@ -496,8 +496,8 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         while ($row = $resC->fetch_assoc()) {
             $cargas[] = $row;
             $totalGastado += floatval($row['pagos']);
-            // Km recorridos del ciclo completo: de la lectura más baja a la más alta de
-            // sus cargas. Es más robusto que sumar los deltas, porque los deltas que se
+            // Lectura más baja y más alta de las cargas del ciclo, para el km_ciclo de
+            // abajo. Es más robusto que sumar los deltas, porque los deltas que se
             // descartan por odómetro incoherente dejarían huecos en la suma.
             $km = intval($row['km_actual']);
             if ($km > 0) {
@@ -507,16 +507,32 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         }
         $stmtC->close();
 
-        // Solo se reporta si es coherente: un crédito de $4,000 rinde del orden de 1,500
-        // km, así que una cifra desbordada delata una lectura mal capturada.
-        $kmCiclo = null;
-        if ($kmMin !== null && $kmMax !== null && $kmMax > $kmMin && ($kmMax - $kmMin) <= 10000) {
-            $kmCiclo = $kmMax - $kmMin;
-        }
-
         $corte = $hasta;
         foreach ($cargas as $cg) {
             if ($corte === null || $cg['fecha_carga'] > $corte) $corte = $cg['fecha_carga'];
+        }
+
+        // Km recorridos con el crédito: de la carga más baja del ciclo a la última lectura
+        // del vehículo (cargas, check-ins y kilometrajes) hasta el corte. Antes terminaba
+        // en la carga más alta, y con una sola carga en el ciclo salía "Sin dato" aunque el
+        // vehículo se hubiera movido después (solicitud 129: carga a 44,290 y check-ins
+        // hasta 44,541). Hasta el corte, no hasta hoy: una solicitud vieja sumaría los km
+        // de los créditos siguientes.
+        // La carga más alta es el piso: hay cargas con fecha mal capturada que dejan como
+        // "última" una lectura menor (solicitud 131: una carga de 105,533 fechada después
+        // de otra de 106,700), y el recorrido bajaría.
+        // Sin ciclo no hay ventana y se queda en las cargas, como antes.
+        $kmFin = $kmMax;
+        if ($ciclo && $kmMax !== null && $corte !== null) {
+            $lectura = ultimaLecturaKm($conn, $idVehiculo, $corte);
+            if ($lectura && $lectura['km'] > $kmFin) $kmFin = $lectura['km'];
+        }
+
+        // Solo se reporta si es coherente: un crédito de $4,000 rinde del orden de 1,500
+        // km, así que una cifra desbordada delata una lectura mal capturada.
+        $kmCiclo = null;
+        if ($kmMin !== null && $kmFin !== null && $kmFin > $kmMin && ($kmFin - $kmMin) <= 10000) {
+            $kmCiclo = $kmFin - $kmMin;
         }
 
         $recorridos = $ciclo ? recorridosVehiculo($conn, $idVehiculo, $ciclo['fecha_inicio'], $corte) : [];

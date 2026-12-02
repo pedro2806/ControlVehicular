@@ -196,7 +196,7 @@ if (empty($_COOKIE['noEmpleado'])) {
                     <input type="text" class="form-control mb-3" id="checkinOT" placeholder="Número de OT u OV">
 
                     <div id="checkinFotoSection" style="display:none;">
-                        <div class="foto-captura" onclick="document.getElementById('checkinFoto').click()">
+                        <div class="foto-captura" onclick="abrirCamara('checkinFoto')">
                             <div class="foto-viewfinder">
                                 <div id="checkinFotoPlaceholder" class="text-center text-muted">
                                     <i class="fas fa-camera fa-3x mb-2 d-block"></i>
@@ -249,7 +249,7 @@ if (empty($_COOKIE['noEmpleado'])) {
                 <div class="modal-body pt-2">
                     <!-- Área de captura de foto -->
                     <div class="foto-captura mb-3" id="fotoCaptura"
-                        onclick="document.getElementById('anomaliaFoto').click()">
+                        onclick="abrirCamara('anomaliaFoto')">
                         <div class="foto-viewfinder">
                             <div id="fotoPlaceholder" class="text-center text-muted">
                                 <i class="fas fa-camera fa-3x mb-2 d-block"></i>
@@ -997,6 +997,55 @@ if (empty($_COOKIE['noEmpleado'])) {
                 error: function () {
                     console.warn('No se pudo calcular la ruta para actividad ' + idActividad);
                 }
+            });
+        }
+
+        /**
+         * Abre la cámara para una foto obligatoria y avisa si no se abrió (TKT-2026-195).
+         *
+         * Los inputs llevan capture="environment": en Android el navegador va directo a la
+         * cámara, sin ofrecer la galería (a propósito: la foto del odómetro tiene que ser del
+         * momento). Pero si el navegador no tiene permiso de cámara en el teléfono, al tocar
+         * el recuadro no pasaba nada y el usuario no sabía por qué, y sin la foto del primer
+         * check-in de la semana no podía registrar nada.
+         *
+         * Cuando la cámara se abre, la página pierde el foco y queda oculta; si en 3 s no pasó
+         * eso ni se eligió foto, no se abrió y se explican los pasos. Solo en Android: es donde
+         * ocurre y donde ese comportamiento está comprobado; en otros equipos no se avisa, para
+         * no mostrar el aviso con la cámara abierta.
+         */
+        function abrirCamara(idInput) {
+            var input = document.getElementById(idInput);
+            if (!input) return;
+
+            var seAbrio = false;
+            var marcar = function () { seAbrio = true; };
+            document.addEventListener('visibilitychange', marcar);
+            window.addEventListener('blur', marcar);
+            input.addEventListener('change', marcar);
+
+            input.click();
+
+            setTimeout(function () {
+                document.removeEventListener('visibilitychange', marcar);
+                window.removeEventListener('blur', marcar);
+                input.removeEventListener('change', marcar);
+                if (!seAbrio && /Android/i.test(navigator.userAgent)) avisarCamaraBloqueada();
+            }, 3000);
+        }
+
+        function avisarCamaraBloqueada() {
+            Swal.fire({
+                icon: 'warning',
+                title: 'No se pudo abrir la cámara',
+                html: '<div class="text-start">Tu navegador no tiene permiso para usar la cámara del teléfono. Para activarlo:'
+                    + '<ol class="mt-2 mb-2 ps-3">'
+                    + '<li class="mb-1">En el teléfono: <b>Ajustes → Aplicaciones → Chrome</b> (o el navegador que uses) <b>→ Permisos → Cámara → Permitir</b>.</li>'
+                    + '<li class="mb-1">En el navegador: toca el ícono a la izquierda de la dirección <b>→ Permisos → Cámara → Permitir</b>.</li>'
+                    + '<li>Vuelve aquí y toca otra vez el recuadro de la foto.</li>'
+                    + '</ol>'
+                    + '<small class="text-muted">Si ya lo activaste y sigue sin abrir, cierra el navegador por completo y vuelve a escanear el QR.</small></div>',
+                confirmButtonText: 'Entendido'
             });
         }
 

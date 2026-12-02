@@ -133,9 +133,13 @@ function obtenerUltimoKM($conn, $id_vehiculo) {
  * guardaba el mismo valor aunque el vehículo se hubiera movido), pero sí el de una carga:
  * es normal cargar y hacer check-in en el mismo punto.
  *
+ * $hasta ('Y-m-d H:i:s', opcional) limita a las lecturas con fecha <= $hasta: el último
+ * km que tenía el vehículo en ese momento. Lo usa el detalle de una solicitud de gas, que
+ * no debe sumar los km de créditos posteriores al abrirse semanas después.
+ *
  * @return array{km:int,fuente:string}|null null si el vehículo no tiene ninguna lectura.
  */
-function ultimaLecturaKm($conn, $id_vehiculo) {
+function ultimaLecturaKm($conn, $id_vehiculo, $hasta = null) {
     $id = intval($id_vehiculo);
     if ($id <= 0) return null;
 
@@ -170,11 +174,12 @@ function ultimaLecturaKm($conn, $id_vehiculo) {
              SELECT km AS km, fecha AS f, 'checkin' AS fuente
                FROM kilometrajes      WHERE id_vehiculo = ? AND km > 0
          ) t
+         WHERE (? IS NULL OR t.f <= ?)
          ORDER BY t.f DESC, t.km DESC
          LIMIT 1"
     );
     if (!$stmt) { error_log("ultimaLecturaKm: prepare falló - " . $conn->error); return null; }
-    $stmt->bind_param("iii", $id, $id, $id);
+    $stmt->bind_param("iiiss", $id, $id, $id, $hasta, $hasta);
     $stmt->execute();
     $row = $stmt->get_result()->fetch_assoc();
     $stmt->close();

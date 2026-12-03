@@ -593,8 +593,7 @@ function cargarHistorialVehiculo() {
             var data = (resp && Array.isArray(resp.registros)) ? resp.registros : [];
             var solicitudAbierta = !!(resp && resp.solicitud_abierta);
             // El crédito estándar lo manda el servidor (constante CREDITO_TARJETA de
-            // acciones_gas.php) para no hardcodear otro 4000 aquí: ya está repetido en
-            // verPlaca() (js/global/vehiculos.js) y en validar_recargas.php.
+            // includes/api_bootstrap.php) para no hardcodear el número aquí.
             var CREDITO_TARJETA = parseFloat(resp && resp.credito_tarjeta) || 4000;
             tabla.clear();
             // Se reinicia con cada vehículo: los ciclos del anterior no aplican.

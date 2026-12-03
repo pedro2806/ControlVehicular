@@ -146,9 +146,10 @@ if ($accion == 'tomaKm'){
     // devolviendo el saldo agotado del ciclo anterior: verPlaca() (js/global/vehiculos.js)
     // prellenaba el monto con el crédito viejo y había que corregirlo a mano.
     // saldoActualTarjeta() (includes/api_bootstrap.php) devuelve el saldo del ciclo
-    // abierto; null cuando el vehículo no tiene ciclo, y ahí verPlaca cae al crédito
-    // estándar como siempre.
+    // abierto; null cuando el vehículo no tiene ciclo, y ahí verPlaca muestra
+    // credito_tarjeta, el saldo con el que registraGas abrirá su primer ciclo.
     $row['saldo'] = saldoActualTarjeta($conn, $IDvehiculoAsignado);
+    $row['credito_tarjeta'] = CREDITO_TARJETA;
 
     // kmMax sale del helper compartido (includes/api_bootstrap.php), que mira las TRES
     // fuentes de odómetro y devuelve la lectura más reciente. Antes esta consulta solo

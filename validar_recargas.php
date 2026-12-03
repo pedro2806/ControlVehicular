@@ -116,7 +116,9 @@
     </div>
 
 <script>
-    var solicitudes = [], puedeResolver = false, estatusActivo = 'PENDIENTE';
+    // creditoTarjeta: crédito estándar (CREDITO_TARJETA de includes/api_bootstrap.php),
+    // llega con consultarSolicitudesGas para no repetir el número aquí.
+    var solicitudes = [], puedeResolver = false, estatusActivo = 'PENDIENTE', creditoTarjeta = 0;
 
     function esc(s) { return $('<div>').text(s == null ? '' : s).html(); }
 
@@ -240,7 +242,7 @@
                     ? '   <tr class="table-info"><td class="text-muted">Abonado / falta</td>'
                       + '<td class="text-end fw-semibold">' + money(s.abonado_acumulado)
                       + ' <span class="text-muted fw-normal">/ '
-                      + money(Math.max(0, 4000 - Number(s.saldo_solicitud || 0) - Number(s.abonado_acumulado || 0)))
+                      + money(Math.max(0, creditoTarjeta - Number(s.saldo_solicitud || 0) - Number(s.abonado_acumulado || 0)))
                       + '</span></td></tr>'
                     : '')
                 + '   <tr><td class="text-muted">Km del crédito</td><td class="text-end">' + km + '</td></tr>'
@@ -375,7 +377,8 @@
             return;
         }
 
-        // Línea de tiempo: recorridos y cargas juntos, en orden cronológico. Las fechas
+        // Línea de tiempo: recorridos y cargas juntos, del más reciente al más antiguo
+        // (30/11/2026: antes iba cronológica y lo último quedaba hasta abajo). Las fechas
         // vienen crudas de MySQL ('YYYY-MM-DD HH:MM:SS'), que ordenan bien como texto.
         var eventos = [];
         recorridos.forEach(function (r) {
@@ -384,12 +387,15 @@
         cargas.forEach(function (cg) {
             eventos.push({ fecha: cg.fecha_carga, tipo: 'carga', dato: cg });
         });
-        // Corte de la solicitud: se ubica donde cae. Normalmente es el final, pero si el
-        // crédito se siguió usando después (solicitud rechazada) lo posterior queda abajo.
+        // Corte de la solicitud: se ubica donde cae. Normalmente es lo más reciente, pero si
+        // el crédito se siguió usando después (solicitud rechazada) lo posterior queda arriba.
         if (s.fecha) eventos.push({ fecha: s.fecha, tipo: 'corte' });
+        // Se ordena ascendente y luego se invierte, en vez de un sort descendente, para que
+        // los empates (cargas viejas a las 00:00, corte a la misma hora que la última carga)
+        // también queden en espejo del orden cronológico.
         eventos.sort(function (a, b) {
             return a.fecha < b.fecha ? -1 : (a.fecha > b.fecha ? 1 : 0);
-        });
+        }).reverse();
 
         var fmtKm = function (v) {
             return (v !== null && v !== undefined) ? Number(v).toLocaleString('es-MX') + ' km' : '';
@@ -400,8 +406,8 @@
          *   Fecha | Movimiento | Odómetro | Recorrido | Gasto / Saldo
          * La primera versión tenía encabezados que solo aplicaban a los viajes y las cargas
          * en una cinta a todo lo ancho con otro acomodo; se leía como dos tablas revueltas.
-         * Así la columna de saldo baja de corrido (4,000 → … → saldo al solicitar) y los
-         * km se comparan en la misma columna.
+         * Así la columna de saldo se lee de corrido (de abajo hacia arriba: 4,000 → … →
+         * saldo al solicitar) y los km se comparan en la misma columna.
          *
          * OJO: el orden de las celdas tiene que ir a la par del <thead> de abajo, incluidas
          * las clases d-none/d-*-table-cell.
@@ -416,14 +422,7 @@
                 + '</tr>';
         };
 
-        // Cinta de apertura: el crédito con el que arranca el ciclo.
         var filas = '';
-        if (c) {
-            filas += fila('tl-banda', fechaTL(c.fecha_inicio),
-                '<i class="fas fa-credit-card me-1"></i>Crédito en la tarjeta', '', '',
-                money(c.saldo_inicial));
-        }
-
         eventos.forEach(function (ev) {
             if (ev.tipo === 'corte') {
                 filas += fila('tl-banda', fechaTL(s.fecha),
@@ -501,6 +500,14 @@
                 '');
         });
 
+        // Cinta de apertura: el crédito con el que arranca el ciclo. Es lo más antiguo,
+        // así que con el orden de más reciente a más antiguo va al final.
+        if (c) {
+            filas += fila('tl-banda', fechaTL(c.fecha_inicio),
+                '<i class="fas fa-credit-card me-1"></i>Crédito en la tarjeta', '', '',
+                money(c.saldo_inicial));
+        }
+
         $('#detallesCuerpo').html(
             identificacion
             + '<p class="small text-muted">' + rango + '</p>'
@@ -563,6 +570,7 @@
             // cuando algo falla y recorrerlo rompe en silencio.
             solicitudes  = Array.isArray(resp.solicitudes) ? resp.solicitudes : [];
             puedeResolver = !!resp.puedeResolver;
+            creditoTarjeta = Number(resp.credito) || 0;
             contar();
             pintar();
         }).fail(function () {
@@ -676,15 +684,11 @@
             // saldo_solicitud haría proponer de nuevo el abono completo.
             var saldoActual = Number(sol.saldo_solicitud || 0) + yaAbonado;
 
-            // Crédito estándar de una tarjeta. Mismo valor que usa verPlaca() en
-            // js/global/vehiculos.js y la constante CREDITO_TARJETA de acciones_gas.php:
-            // si cambia, cambiar en los tres.
-            var CREDITO_TARJETA = 4000;
-
-            // Por defecto se propone completar la tarjeta a $4,000, que es el caso normal.
-            // Ojo: lo que se captura es el ABONO, no el saldo final, así que el default es
-            // la diferencia. Si la tarjeta ya trae 4,000 o más no se propone nada.
-            var abonoSugerido = Math.max(0, CREDITO_TARJETA - saldoActual);
+            // Por defecto se propone completar la tarjeta al crédito estándar
+            // (creditoTarjeta, lo manda el servidor), que es el caso normal. Ojo: lo que se
+            // captura es el ABONO, no el saldo final, así que el default es la diferencia.
+            // Si la tarjeta ya trae el crédito completo o más no se propone nada.
+            var abonoSugerido = Math.max(0, creditoTarjeta - saldoActual);
 
             // Fecha de respuesta: se propone la actual y solo se manda si la cambian; sin
             // cambios el servidor guarda NOW(), igual que antes. Formato datetime-local.
@@ -711,7 +715,7 @@
                         ? 'Ya se abonaron <b>' + money(yaAbonado) + '</b> a esta solicitud. Saldo actual '
                         : 'Saldo actual ')
                 +   money(saldoActual)
-                +   '. Por defecto se completa a ' + money(CREDITO_TARJETA)
+                +   '. Por defecto se completa a ' + money(creditoTarjeta)
                 +   '; si abonas menos, la solicitud queda como <b>parcialidad</b> y sigue en pendientes. '
                 +   'La tarjeta queda en '
                 +   '<span id="swalResultado" class="fw-semibold">' + money(saldoActual + abonoSugerido) + '</span>.</div>'

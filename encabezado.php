@@ -422,6 +422,7 @@
 <script src="js/global/vehiculos.js?v=30112026"></script>
 <script src="js/global/gas.js?v=26102026"></script>
 <script src="js/mess-ds.js"></script>
+<script src="js/global/filtro_equipo.js?v=01122026"></script>
 <script type="text/javascript">
     // Sesión caducada: cualquier endpoint (includes/api_bootstrap.php) responde
     // sesion = 'caducada' y aquí se cierra la sesión, aunque la página llevara horas abierta.

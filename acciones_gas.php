@@ -73,6 +73,11 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         $ids = [];
         $res = $conn->query($sql);
         if ($res) { while ($r = $res->fetch_assoc()) { $ids[] = intval($r['id_vehiculo']); } }
+
+        // Más los vehículos de su gente (organigrama, includes/alcance_equipo.php): un jefe
+        // consulta su historial de cargas. Solicitar reposición sigue con su propia regla
+        // (evaluarReposicion), así que esto no le da acciones nuevas.
+        $ids = array_values(array_unique(array_merge($ids, alcanceEquipo($conn, (string) $noEmpleado)['vehiculos'])));
         return ['todas' => false, 'ids' => $ids];
     }
 

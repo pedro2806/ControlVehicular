@@ -86,13 +86,19 @@ if ($accion === 'obtenerFeedAnomalias') {
     // Solo anomalías de vehículos activos, también para quien ve todo: los dados de baja
     // solo se consultan en la pantalla de Vehículos.
     $where = "WHERE inv.estatus = 'Activo'";
-    if (!$verTodas) {
+    // Equipo por organigrama (includes/alcance_equipo.php): un jefe ve además las
+    // anomalías de los vehículos de su gente.
+    $alc = alcanceEquipo($conn, $noEmpleado, filtroEquipoPost());
+    if ($alc['modo'] === 'rama') {
+        $where .= " AND a.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']);
+    } elseif ($alc['modo'] === 'mio' || !$verTodas) {
         $idU = intval($id_usuario);
-        $where .= " AND a.id_vehiculo IN (
+        $equipoSql = $alc['vehiculos'] ? " OR a.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) : "";
+        $where .= " AND (a.id_vehiculo IN (
             SELECT inv.id_vehiculo FROM inventario inv WHERE inv.id_us_asignado = $idU OR inv.id_usuario = $idU
             UNION
             SELECT p.id_vehiculo FROM prestamos p WHERE p.id_usuario = $idU AND p.estatus = 'AUTORIZADO'
-        )";
+        ) $equipoSql)";
     }
 
     // usuarios.id_usuario no es único: se empareja con la fila de mayor id para que el

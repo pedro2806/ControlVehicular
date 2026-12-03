@@ -25,6 +25,8 @@
                             <div class="card-body">
                                 <div class="row">
                                     <h1 class="h3 mb-2 text-black-800">Seguimiento Mantenimientos</h1>
+                                    <!-- Filtro de equipo: solo se dibuja para quien tiene gente a cargo. -->
+                                    <div class="col-12"><div id="filtroEquipo" class="d-none mb-2"></div></div>
                                     <div class="col-12">
                                         <div class="btn-group" role="group" aria-label="Opciones de Mantenimiento">
                                             <button onclick="mantenimientoXvehiculo('PENDIENTE', 'warning')" type="button" class="btn btn-outline-warning">Pendientes</button>
@@ -113,24 +115,38 @@
                     $(row).css('font-size', '14px'); // Reducir tamaño del texto
                 }
             });
-        });       
+
+            // Filtro "Ver" de un jefe (includes/alcance_equipo.php): recarga la pestaña
+            // que esté abierta.
+            montarFiltroEquipo('#filtroEquipo', function () {
+                mantenimientoXvehiculo(estatusActual, estiloActual);
+            });
+        });
+
+        // Pestaña abierta, para recargarla cuando cambia el filtro de equipo.
+        var estatusActual = 'PENDIENTE', estiloActual = 'warning';
 
         // Función para cargar el historial de mantenimiento del vehículo seleccionado
         function mantenimientoXvehiculo(estatus, estiloTabla) {
+            estatusActual = estatus;
+            estiloActual = estiloTabla;
             $.ajax({
                 type: "POST",
                 url: 'acciones_ver_registros',
-                data: { accion: 'verMantenimientoXVehiculo', estatus: estatus },
+                data: { accion: 'verMantenimientoXVehiculo', estatus: estatus, equipo: filtroEquipo() },
                 dataType: "json",
                 success: function(respuesta) {
 
                     var table = $('#TablaRegistrosMantenimiento').DataTable();
-                            
-                    table.clear().draw();                            
-                    Array.isArray(respuesta) && respuesta.forEach(function(mantenimiento) { 
-                        table.row.add([                                    
+
+                    table.clear().draw();
+                    Array.isArray(respuesta) && respuesta.forEach(function(mantenimiento) {
+                        table.row.add([
                             mantenimiento.fecha_registro,
-                            mantenimiento.placa + ' / ' + mantenimiento.modelo,
+                            // Los de un jefe incluyen los de su gente: se dice de quién es
+                            // el vehículo para no confundirlos con los propios.
+                            mantenimiento.placa + ' / ' + mantenimiento.modelo
+                                + (mantenimiento.es_mio == 1 ? '' : '<div class="small text-muted">' + $('<div>').text(mantenimiento.nombre_dueno || 'Sin nombre en RRHH').html() + '</div>'),
                             mantenimiento.descripcion,
                             `<div class="text-center">
                                 <button class="btn btn-warning btn-sm" onclick='mostrarDetalleMantenimiento(${JSON.stringify(mantenimiento)})'>
@@ -171,7 +187,11 @@
                 estiloEstatus = 'warning';                
             } else if (estiloEstatus == 'AUTORIZADO') {
                 estiloEstatus = 'primary';
-                encabezado = `<button class="btn btn-success btn-sm" onclick="mantenimientoRealizado('${mantenimiento.id_mantenimiento}')"><i class="fas fa-check"></i> Marcar como realizado</button>`;
+                // Solo quien lo pidió lo marca como realizado. Un jefe ve también los de su
+                // gente (es_mio = 0), pero solo para consultar.
+                encabezado = mantenimiento.es_mio == 1
+                    ? `<button class="btn btn-success btn-sm" onclick="mantenimientoRealizado('${mantenimiento.id_mantenimiento}')"><i class="fas fa-check"></i> Marcar como realizado</button>`
+                    : '';
             } else if (estiloEstatus == 'REALIZADO') {
                 estiloEstatus = 'success';
                 encabezado = '';

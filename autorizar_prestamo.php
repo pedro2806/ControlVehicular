@@ -42,8 +42,10 @@
                 <div class = "container-fluid">
                     <!-- Page Heading -->
                     <div class = "d-sm-flex align-items-center justify-content-between mb-4">
-                        <h1 class = "h3 mb-0 text-black-800">Lista de Solicitudes</h1>                        
+                        <h1 class = "h3 mb-0 text-black-800">Lista de Solicitudes</h1>
                     </div>
+                    <!-- Filtro de equipo: solo se dibuja para quien tiene gente a cargo. -->
+                    <div id="filtroEquipo" class="d-none mb-2"></div>
                     <!-- Contenedor de las tablas -->
                     <div class="tab-content mt-4">
                         <!-- Tabla de préstamos pendientes -->
@@ -296,7 +298,11 @@
         const hora = now.toTimeString().split(' ')[0].slice(0, 5);
     $(document).ready(function() {
         infoVehiculos()
-        cargarPrestamos();    
+        cargarPrestamos();
+
+        // Filtro "Ver" de un jefe (includes/alcance_equipo.php). Los botones de autorizar
+        // siguen saliendo solo en los préstamos de vehículos propios (propiedad_vehiculo).
+        montarFiltroEquipo('#filtroEquipo', cargarPrestamos);
 
         $("#tablaPrestamos").DataTable({
             destroy: true,
@@ -336,7 +342,7 @@
         $.ajax({
             type: "POST",
             url: "acciones_prestamos",
-            data: { accion: "consultarPrestamos" },
+            data: { accion: "consultarPrestamos", equipo: filtroEquipo() },
             dataType: "json",
             success: function (respuesta) {
                 var table = $("#tablaPrestamos").DataTable();

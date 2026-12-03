@@ -157,6 +157,8 @@ if (empty($_COOKIE['noEmpleado'])) {
                 <!-- El vehículo va arriba y a todo lo ancho: manda sobre las dos columnas. -->
                 <div class="card shadow mb-3">
                     <div class="card-body py-2">
+                        <!-- Filtro de equipo: solo se dibuja para quien tiene gente a cargo. -->
+                        <div id="filtroEquipo" class="d-none mb-2"></div>
                         <label class="form-label small mb-1" for="filtroVehiculo">Vehículo (tarjeta de gas)</label>
                         <select id="filtroVehiculo" class="form-select form-select-sm">
                             <option value="">Selecciona un vehículo</option>
@@ -348,6 +350,12 @@ $(document).ready(function () {
     // igual que mantenimiento; al cargar se precarga uno automáticamente.
     cargarSelectVehiculos(preseleccionarVehiculo);
 
+    // Al cambiar de persona o rama se rearma la lista y se vuelve a elegir vehículo:
+    // el que estaba podría no ser de la nueva selección.
+    montarFiltroEquipo('#filtroEquipo', function () {
+        cargarSelectVehiculos(preseleccionarVehiculo);
+    });
+
     $('#filtroVehiculo').on('change', cargarHistorialVehiculo);
 
     // Tocar una de "Mis solicitudes" abre la tarjeta de ese vehículo. El buscador del
@@ -446,12 +454,15 @@ function fmtMoneda(n) {
     return '$' + (Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-// Llena el select con consultarInventario (asignados / todos), como mantenimiento
+// Llena el select con consultarInventario (asignados / todos), como mantenimiento.
+// modo=ver suma los vehículos del equipo de un jefe, según el filtro "Ver"
+// (includes/alcance_equipo.php); sin él la lista sería la de las pantallas de captura.
 function cargarSelectVehiculos(callback) {
+    reiniciarSelectBuscable('filtroVehiculo');
     $.ajax({
         url: 'acciones_siniestro',
         type: 'POST',
-        data: { accion: 'consultarInventario' },
+        data: { accion: 'consultarInventario', modo: 'ver', equipo: filtroEquipo() },
         dataType: 'json',
         success: function (data) {
             var sel = $('#filtroVehiculo');

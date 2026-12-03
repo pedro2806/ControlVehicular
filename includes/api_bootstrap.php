@@ -103,6 +103,9 @@ function tieneAccesoEspecial($conn, $noEmpleado, $opcion) {
     return accesoEspecial($conn, $noEmpleado, $opcion)['tiene'];
 }
 
+// Visibilidad por organigrama: cada jefe consulta los vehículos de toda su gente.
+require_once __DIR__ . '/alcance_equipo.php';
+
 /**
  * Última lectura de odómetro del vehículo, mirando TODAS las fuentes.
  *

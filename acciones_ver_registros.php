@@ -158,11 +158,20 @@ if ($_POST['accion'] == 'verDocumentacionXVehiculo') {
         $stmtAcc->close();
     }
 
+    // Equipo por organigrama (includes/alcance_equipo.php): un jefe ve además la
+    // documentación de los vehículos de su gente.
+    $alc = alcanceEquipo($conn, $noEmpleado, filtroEquipoPost());
+    $equipoSql = $alc['vehiculos'] ? " OR inv.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) : "";
+
     // Solo vehículos activos, también con acceso total: los dados de baja solo se
     // consultan en la pantalla de Vehículos.
-    $whereClause = $tieneAccesoTotal
-        ? "WHERE inv.estatus = 'Activo'"
-        : "WHERE (inv.id_usuario = $id_usuario_int OR inv.id_us_asignado = $id_usuario_int) AND inv.estatus = 'Activo'";
+    if ($alc['modo'] === 'rama') {
+        $whereClause = "WHERE inv.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) . " AND inv.estatus = 'Activo'";
+    } elseif ($tieneAccesoTotal && $alc['modo'] !== 'mio') {
+        $whereClause = "WHERE inv.estatus = 'Activo'";
+    } else {
+        $whereClause = "WHERE (inv.id_usuario = $id_usuario_int OR inv.id_us_asignado = $id_usuario_int $equipoSql) AND inv.estatus = 'Activo'";
+    }
 
     $sql = "SELECT doc.id, doc.id_vehiculo, doc.fecha_registro, doc.id_usuario_registro, doc.contacto,
                    doc.fecha_prox, doc.licencia, doc.tarjeta_circulacion, doc.refrendo_actual, doc.seguro_vehiculo, doc.verificacion_vigente,
@@ -188,22 +197,42 @@ if ($_POST['accion'] == 'verDocumentacionXVehiculo') {
 
 // Consulta para obtener los registros de mantenimiento
 if ($_POST['accion'] == 'verMantenimientoXVehiculo') {
-    $id_vehiculo = intval($id_vehiculo);
-    $sql = "SELECT mant.*, mant.VoBo_jefe, inv.id_us_asignado, inv.placa, inv.modelo, inv.marca, inv.anio, inv.color,
-                   IFNULL(NULLIF(TRIM(CONCAT(IFNULL(rrhh.nombres,''),' ',IFNULL(rrhh.apellidos,''))),'' ), inv.usuario) AS usuario
-            FROM mantenimientos mant
-            LEFT JOIN inventario inv ON mant.id_vehiculo = inv.id_vehiculo
-            LEFT JOIN (SELECT id_usuario, id FROM (SELECT id_usuario, id, ROW_NUMBER() OVER (PARTITION BY id_usuario ORDER BY estatus = 1 DESC, id) AS rn FROM mess_rrhh.usuarios WHERE id_usuario > 0) rrhh_uno WHERE rn = 1) cv_u_k ON cv_u_k.id_usuario = inv.id_usuario LEFT JOIN mess_rrhh.usuarios cv_u ON cv_u.id = cv_u_k.id
-            LEFT JOIN mess_rrhh.usuarios rrhh ON rrhh.noEmpleado = cv_u.noEmpleado
-            WHERE mant.solicitante = $id_usuario AND mant.VoBo_jefe = '$estatus' AND inv.estatus = 'Activo'
-            ORDER BY mant.fecha_registro DESC";
-    $result = $conn->query($sql);
+    $idU = intval($id_usuario);
 
+    // Equipo por organigrama (includes/alcance_equipo.php): un jefe ve además los
+    // mantenimientos de los vehículos de su gente. Solo para consultar: es_mio dice a la
+    // vista en cuáles puede marcar "realizado" (los que pidió él, como antes).
+    $alc = alcanceEquipo($conn, $noEmpleado, filtroEquipoPost());
+    if ($alc['modo'] === 'rama') {
+        $condicion = "mant.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']);
+    } else {
+        $equipoSql = $alc['vehiculos'] ? " OR mant.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) : "";
+        $condicion = "(mant.solicitante = $idU $equipoSql)";
+    }
+
+    // Preparada: antes el estatus del POST iba concatenado entre comillas directo al SQL.
+    $stmt = $conn->prepare(
+        "SELECT mant.*, mant.VoBo_jefe, inv.id_us_asignado, inv.placa, inv.modelo, inv.marca, inv.anio, inv.color,
+                IFNULL(NULLIF(TRIM(CONCAT(IFNULL(rrhh.nombres,''),' ',IFNULL(rrhh.apellidos,''))),'' ), inv.usuario) AS usuario,
+                CASE WHEN mant.solicitante = $idU THEN 1 ELSE 0 END AS es_mio,
+                TRIM(CONCAT(IFNULL(rrhh.nombres,''),' ',IFNULL(rrhh.apellidos,''))) AS nombre_dueno
+         FROM mantenimientos mant
+         LEFT JOIN inventario inv ON mant.id_vehiculo = inv.id_vehiculo
+         LEFT JOIN (SELECT id_usuario, id FROM (SELECT id_usuario, id, ROW_NUMBER() OVER (PARTITION BY id_usuario ORDER BY estatus = 1 DESC, id) AS rn FROM mess_rrhh.usuarios WHERE id_usuario > 0) rrhh_uno WHERE rn = 1) cv_u_k ON cv_u_k.id_usuario = inv.id_usuario LEFT JOIN mess_rrhh.usuarios cv_u ON cv_u.id = cv_u_k.id
+         LEFT JOIN mess_rrhh.usuarios rrhh ON rrhh.noEmpleado = cv_u.noEmpleado
+         WHERE $condicion AND mant.VoBo_jefe = ? AND inv.estatus = 'Activo'
+         ORDER BY mant.fecha_registro DESC"
+    );
     $mantenimientos = [];
-    if ($result && $result->num_rows > 0) {
+    if ($stmt) {
+        $estatusMant = (string) $estatus;
+        $stmt->bind_param("s", $estatusMant);
+        $stmt->execute();
+        $result = $stmt->get_result();
         while ($row = $result->fetch_assoc()) {
             $mantenimientos[] = $row;
         }
+        $stmt->close();
     }
     echo json_encode($mantenimientos);
     exit;

@@ -88,18 +88,13 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
      * recarga parcial, y la de los 4000 además ignora las tarjetas que nunca se llenan
      * (en la BD hay ciclos que arrancan en 748.77 y en 1493.92).
      *
-     * Recordar que en carga_gasolina `monto` es el saldo ANTES de la carga: por eso un
-     * abono se detecta cuando el monto de una carga supera el saldo que dejó la anterior.
-     */
-
-    /**
-     * Crédito estándar de una tarjeta de gasolina.
+     * Recordar que en carga_gasolina `monto` es el saldo ANTES de la carga y `saldo` el
+     * que queda después. Desde el 02/12/2026 los dos los calcula el servidor: una carga
+     * no puede pasar del saldo de la tarjeta, así que ya no se deducen abonos de las
+     * cargas (los ciclos DETECTADO que existen son de antes).
      *
-     * Es el tope al que se repone. Sirve para decidir si una recarga dejó la solicitud
-     * satisfecha o solo a medias. El mismo número está en verPlaca() (js/global/vehiculos.js)
-     * y en el diálogo de aprobación de validar_recargas.php: si cambia, cambiarlo en los tres.
+     * El crédito estándar es la constante CREDITO_TARJETA de includes/api_bootstrap.php.
      */
-    const CREDITO_TARJETA = 4000;
 
     /**
      * ¿Puede este usuario pedir reposición de crédito para este vehículo?
@@ -222,8 +217,9 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
     /**
      * Cierra el ciclo abierto (si hay) y abre uno nuevo. Devuelve el id del nuevo.
      *
-     * $origen: 'APROBACION' cuando lo dispara una recarga autorizada, 'DETECTADO' cuando
-     * se dedujo de una carga cuyo monto subió, 'INICIAL' para el primer ciclo.
+     * $origen: 'APROBACION' cuando lo dispara una recarga autorizada, 'INICIAL' para el
+     * primer ciclo. 'DETECTADO' (deducido de una carga cuyo monto subió) ya no se abre
+     * desde el 02/12/2026, pero quedan ciclos así en la BD.
      */
     function abrirCicloTarjeta($conn, $id_vehiculo, $fecha, $saldoInicial, $montoAbonado, $origen, $idSolicitud = null, $idUsuario = null) {
         $idVeh = intval($id_vehiculo);
@@ -282,40 +278,48 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
     }
 
     /**
-     * Ciclo al que pertenece una carga que se está registrando.
+     * Ciclo al que pertenece una carga del día (no atrasada): el ciclo abierto, o uno
+     * INICIAL con el crédito estándar si el vehículo nunca ha tenido crédito.
      *
-     * Red de seguridad: si el monto capturado es mayor al saldo con el que venía el ciclo
-     * abierto, hubo un abono que nadie registró (una recarga hecha fuera del sistema), así
-     * que se abre un ciclo DETECTADO. Sin esto, las cargas posteriores a una recarga
-     * manual se irían a engrosar el ciclo anterior y el "total gastado" saldría inflado.
+     * Antes, si el monto del formulario era mayor al saldo del ciclo abierto, se suponía
+     * una recarga hecha fuera del sistema y se abría un ciclo DETECTADO. Como verPlaca()
+     * prellenaba $4,000 con el saldo en 0, cualquier carga sin saldo inventaba un abono;
+     * y una carga mayor al saldo lo dejaba en negativo (14 desde octubre, revisado el
+     * 02/12/2026). Ahora una carga no puede pasar del saldo (registraGas lo valida) y las
+     * recargas solo entran al aprobar una solicitud.
      */
-    function resolverCicloParaCarga($conn, $id_vehiculo, $monto, $fecha, $idUsuario) {
+    function resolverCicloParaCarga($conn, $id_vehiculo, $fecha, $idUsuario) {
         $abierto = cicloAbiertoTarjeta($conn, $id_vehiculo);
+        if ($abierto) return intval($abierto['id_ciclo']);
 
-        if (!$abierto) {
-            return abrirCicloTarjeta($conn, $id_vehiculo, $fecha, $monto, null, 'INICIAL', null, $idUsuario);
+        return abrirCicloTarjeta($conn, $id_vehiculo, $fecha, CREDITO_TARJETA, null, 'INICIAL', null, $idUsuario);
+    }
+
+    /**
+     * Lo que le queda al crédito en el que caerá una carga, sin escribir nada.
+     *
+     * registraGas lo usa para rechazar un importe mayor ANTES de tocar la BD, con las
+     * mismas reglas que deciden el ciclo de la carga:
+     *   - atrasada ($cicloAtrasada, de buscarCicloParaCargaAtrasada): saldo_inicial menos
+     *     todo lo cargado en ese ciclo. Todo y no solo lo anterior a la fecha, porque las
+     *     cargas posteriores ya gastaron ese dinero;
+     *   - del día: el saldo del ciclo abierto (saldoActualTarjeta);
+     *   - sin ciclo: CREDITO_TARJETA, el saldo con el que se abrirá el INICIAL.
+     *
+     * @return float
+     */
+    function saldoDisponibleParaCarga($conn, $idVeh, $cicloAtrasada) {
+        if ($cicloAtrasada) {
+            $stmt = $conn->prepare("SELECT IFNULL(SUM(pagos), 0) AS cargado FROM carga_gasolina WHERE id_ciclo = ?");
+            $stmt->bind_param("i", $cicloAtrasada['id_ciclo']);
+            $stmt->execute();
+            $cargado = (float) $stmt->get_result()->fetch_assoc()['cargado'];
+            $stmt->close();
+            return round((float) $cicloAtrasada['saldo_inicial'] - $cargado, 2);
         }
 
-        // Saldo con el que quedó la última carga del ciclo; si aún no tiene cargas, el
-        // saldo inicial del propio ciclo.
-        $stmt = $conn->prepare(
-            "SELECT saldo FROM carga_gasolina WHERE id_ciclo = ?
-             ORDER BY fecha_carga DESC, id DESC LIMIT 1"
-        );
-        $stmt->bind_param("i", $abierto['id_ciclo']);
-        $stmt->execute();
-        $ult = $stmt->get_result()->fetch_assoc();
-        $stmt->close();
-
-        $saldoPrevio = $ult ? (float) $ult['saldo'] : (float) $abierto['saldo_inicial'];
-
-        // El 0.01 es tolerancia de redondeo de DECIMAL(10,2), no un umbral de negocio.
-        if ((float) $monto - $saldoPrevio > 0.01) {
-            return abrirCicloTarjeta($conn, $id_vehiculo, $fecha,
-                (float) $monto, round((float) $monto - $saldoPrevio, 2), 'DETECTADO', null, $idUsuario);
-        }
-
-        return intval($abierto['id_ciclo']);
+        $saldo = saldoActualTarjeta($conn, $idVeh);
+        return $saldo === null ? (float) CREDITO_TARJETA : round($saldo, 2);
     }
 
     /**
@@ -340,8 +344,7 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
     /**
      * Ciclo al que pertenece una carga ATRASADA: el que estaba vigente en su fecha.
      *
-     * No pasa por resolverCicloParaCarga(): su monto viene prellenado con el saldo de HOY,
-     * que no dice nada sobre el saldo de ese día, así que no sirve para detectar abonos.
+     * No pasa por resolverCicloParaCarga(), que solo conoce el ciclo abierto (el de hoy).
      *
      * Si la fecha es anterior a todos los ciclos, la carga cae en el primero y su inicio
      * se recorre a esa fecha. El primer ciclo es el INICIAL, que el sistema abrió al
@@ -349,11 +352,35 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
      * que ese crédito ya se venía usando (caso UNF765E, 21/10/2026: tres cargas del 29/09
      * al 14/10 capturadas después de que el control arrancara el 13/10).
      *
+     * La búsqueda (buscarCicloParaCargaAtrasada) va aparte y no escribe: registraGas la
+     * usa también para validar el importe antes de guardar nada.
+     *
      * @return int id_ciclo, o 0 si el vehículo no tiene ciclos.
      */
-    function cicloParaCargaAtrasada($conn, $id_vehiculo, $fecha) {
+    function cicloParaCargaAtrasada($conn, $id_vehiculo, $fecha, $ciclo = null) {
+        $ciclo = $ciclo ?: buscarCicloParaCargaAtrasada($conn, $id_vehiculo, $fecha);
+        if (!$ciclo) return 0;
+
+        $idCiclo = intval($ciclo['id_ciclo']);
+        if ($ciclo['mover_inicio']) {
+            $stmt = $conn->prepare("UPDATE ciclos_tarjeta SET fecha_inicio = ? WHERE id_ciclo = ?");
+            $stmt->bind_param("si", $fecha, $idCiclo);
+            $stmt->execute();
+            $stmt->close();
+        }
+        return $idCiclo;
+    }
+
+    /**
+     * Ciclo que le toca a una carga atrasada, sin escribir nada: el vigente en su fecha,
+     * o el primero del vehículo si la fecha es anterior a todos (mover_inicio = true:
+     * cicloParaCargaAtrasada recorrerá su inicio a esa fecha).
+     *
+     * @return array{id_ciclo:int, saldo_inicial:float, mover_inicio:bool}|null
+     */
+    function buscarCicloParaCargaAtrasada($conn, $id_vehiculo, $fecha) {
         $stmt = $conn->prepare(
-            "SELECT id_ciclo FROM ciclos_tarjeta
+            "SELECT id_ciclo, saldo_inicial FROM ciclos_tarjeta
              WHERE id_vehiculo = ? AND fecha_inicio <= ?
              ORDER BY fecha_inicio DESC, id_ciclo DESC LIMIT 1"
         );
@@ -361,24 +388,24 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
-        if ($row) return intval($row['id_ciclo']);
+        $moverInicio = false;
 
-        $stmt = $conn->prepare(
-            "SELECT id_ciclo FROM ciclos_tarjeta WHERE id_vehiculo = ?
-             ORDER BY fecha_inicio ASC, id_ciclo ASC LIMIT 1"
-        );
-        $stmt->bind_param("i", $id_vehiculo);
-        $stmt->execute();
-        $primero = $stmt->get_result()->fetch_assoc();
-        $stmt->close();
-        if (!$primero) return 0;
+        if (!$row) {
+            $stmt = $conn->prepare(
+                "SELECT id_ciclo, saldo_inicial FROM ciclos_tarjeta WHERE id_vehiculo = ?
+                 ORDER BY fecha_inicio ASC, id_ciclo ASC LIMIT 1"
+            );
+            $stmt->bind_param("i", $id_vehiculo);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$row) return null;
+            $moverInicio = true;
+        }
 
-        $idPrimero = intval($primero['id_ciclo']);
-        $stmt = $conn->prepare("UPDATE ciclos_tarjeta SET fecha_inicio = ? WHERE id_ciclo = ?");
-        $stmt->bind_param("si", $fecha, $idPrimero);
-        $stmt->execute();
-        $stmt->close();
-        return $idPrimero;
+        return ['id_ciclo'      => intval($row['id_ciclo']),
+                'saldo_inicial' => (float) $row['saldo_inicial'],
+                'mover_inicio'  => $moverInicio];
     }
 
     /**
@@ -700,33 +727,47 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
             exit;
         }
 
-        $montoNum = is_numeric($monto) ? (float)$monto : 0;
-        $pagosNum = is_numeric($pagos) ? (float)$pagos : 0;
-        $saldoNum = is_numeric($saldo) ? (float)$saldo : ($montoNum - $pagosNum);
-
-        // Tope por carga: el crédito de la tarjeta es de $4,000, así que un importe mayor
-        // es un error de captura (30/11/2026 se registró una de $12,000). gas.js tiene el
-        // mismo tope; aquí se repite porque el front no es la única vía para llegar.
-        if ($pagosNum > 4000) {
-            echo json_encode(["status" => "error", "message" => "El importe de la carga no puede ser mayor a $4,000."]);
+        // Importe: se acepta "1,500" o "$1,500.50" (normalizarImporte en
+        // includes/api_bootstrap.php). Antes, con una coma, is_numeric daba falso y se
+        // guardaba la carga con pagos = 0: una carga fantasma que no descontaba nada.
+        $pagosNum = normalizarImporte($pagos);
+        if ($pagosNum === null || $pagosNum <= 0) {
+            echo json_encode(["status" => "error", "motivo" => "importe",
+                              "message" => "El importe debe ser un número mayor a 0, por ejemplo 1500 o 1,500.50."]);
             exit;
         }
 
-        // Ciclo de tarjeta al que pertenece esta carga. Si el monto viene por encima del
-        // saldo del ciclo abierto, resolverCicloParaCarga() abre uno nuevo solo.
+        // Una carga ATRASADA (hay otras con fecha posterior) va al ciclo vigente en su
+        // fecha y después se recalcula la cadena de saldos de ese ciclo. Aquí solo se
+        // busca el ciclo: nada se escribe hasta que el importe pasa el tope.
+        $esAtrasada = esCargaAtrasada($conn, $idVeh, $fechaLimpia);
+        $cicloAtrasada = $esAtrasada ? buscarCicloParaCargaAtrasada($conn, $idVeh, $fechaLimpia) : null;
+        if (!$cicloAtrasada) $esAtrasada = false;
+
+        // Tope: no se carga más que el saldo de la tarjeta. Antes el tope era $4,000 fijo
+        // y, si el importe pasaba del saldo, resolverCicloParaCarga suponía una recarga
+        // hecha fuera del sistema: con saldo en 0 se inventaba un crédito de $4,000. Si la
+        // tarjeta se recargó, la recarga entra al aprobar la solicitud de reposición.
+        // monto (saldo antes) y saldo (después) ya no se toman del formulario: los calcula
+        // el servidor con el mismo saldo con el que se valida.
+        $disponible = saldoDisponibleParaCarga($conn, $idVeh, $cicloAtrasada);
+        if ($pagosNum - $disponible > 0.005) {
+            $fmt = function ($v) { return '$' . number_format($v, 2); };
+            echo json_encode(["status" => "error", "motivo" => "saldo",
+                              "message" => "El importe (" . $fmt($pagosNum) . ") es mayor al saldo de la tarjeta"
+                                         . ($esAtrasada ? " en esa fecha" : "") . " (" . $fmt($disponible) . "). "
+                                         . "Si la tarjeta se recargó, solicita la reposición; cuando se apruebe podrás registrar la carga."]);
+            exit;
+        }
+        $montoNum = $disponible;
+        $saldoNum = round($disponible - $pagosNum, 2);
+
         // $fechaLimpia ya viene con hora. Antes era solo Y-m-d y aquí se le pegaba
         // ' 00:00:00' para que ciclos_tarjeta.fecha_inicio (DATETIME) la aceptara;
         // concatenarlo ahora produciría "2026-09-04 13:20:00 00:00:00", una fecha inválida.
-        //
-        // Una carga ATRASADA (hay otras con fecha posterior) va al ciclo vigente en su
-        // fecha y después se recalcula la cadena de saldos de ese ciclo: el monto que
-        // trae del formulario es el saldo de hoy, no el de ese día.
-        $esAtrasada = esCargaAtrasada($conn, $idVeh, $fechaLimpia);
-        $idCiclo = $esAtrasada ? cicloParaCargaAtrasada($conn, $idVeh, $fechaLimpia) : 0;
-        if (!$idCiclo) {
-            $esAtrasada = false;
-            $idCiclo = resolverCicloParaCarga($conn, $idVeh, $montoNum, $fechaLimpia, $idUsr);
-        }
+        $idCiclo = $esAtrasada
+            ? cicloParaCargaAtrasada($conn, $idVeh, $fechaLimpia, $cicloAtrasada)
+            : resolverCicloParaCarga($conn, $idVeh, $fechaLimpia, $idUsr);
 
         // A qué fue el viaje. Los dos son opcionales: no toda carga de gasolina va ligada
         // a una visita. id_cliente se guarda como NULL (no 0) cuando no se eligió, para
@@ -1080,10 +1121,9 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
             : '<span style="color:#999">Sin tarjeta registrada</span>';
 
         // Km recorridos con el crédito que se está agotando. El ciclo arranca en la carga
-        // donde el monto vuelve al crédito completo (4000, ver verPlaca en
-        // js/global/vehiculos.js), así que el recorrido es la diferencia entre la última
-        // lectura del odómetro y la de esa carga. Sirve para juzgar si el consumo fue
-        // razonable antes de reponer.
+        // donde el monto vuelve al crédito completo (CREDITO_TARJETA), así que el
+        // recorrido es la diferencia entre la última lectura del odómetro y la de esa
+        // carga. Sirve para juzgar si el consumo fue razonable antes de reponer.
         // Se toma la ÚLTIMA lectura por fecha, no MAX(km_actual): hay dedazos en la
         // captura (por ejemplo un 1681614 entre lecturas de ~169000) y con MAX salía un
         // recorrido de más de un millón de kilómetros.
@@ -1094,10 +1134,11 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         // por la carga en la que el monto vuelve al crédito completo.
         $stmtKm = $conn->prepare(
             "SELECT km_actual FROM carga_gasolina
-              WHERE id_vehiculo = ? AND monto >= 4000
+              WHERE id_vehiculo = ? AND monto >= ?
               ORDER BY fecha_carga DESC, id DESC LIMIT 1"
         );
-        $stmtKm->bind_param("i", $id_vehiculo_req);
+        $creditoTarjeta = CREDITO_TARJETA;
+        $stmtKm->bind_param("ii", $id_vehiculo_req, $creditoTarjeta);
         $stmtKm->execute();
         $rowKm = $stmtKm->get_result()->fetch_assoc();
         $stmtKm->close();
@@ -1245,6 +1286,7 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         echo json_encode([
             'status'        => 'success',
             'puedeResolver' => tieneAccesoEspecial($conn, $noEmpSol, 'autorizaRecargaGas'),
+            'credito'       => CREDITO_TARJETA,
             'solicitudes'   => $solicitudes
         ]);
         exit;

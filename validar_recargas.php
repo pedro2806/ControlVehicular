@@ -116,7 +116,9 @@
     </div>
 
 <script>
-    var solicitudes = [], puedeResolver = false, estatusActivo = 'PENDIENTE';
+    // creditoTarjeta: crédito estándar (CREDITO_TARJETA de includes/api_bootstrap.php),
+    // llega con consultarSolicitudesGas para no repetir el número aquí.
+    var solicitudes = [], puedeResolver = false, estatusActivo = 'PENDIENTE', creditoTarjeta = 0;
 
     function esc(s) { return $('<div>').text(s == null ? '' : s).html(); }
 
@@ -240,7 +242,7 @@
                     ? '   <tr class="table-info"><td class="text-muted">Abonado / falta</td>'
                       + '<td class="text-end fw-semibold">' + money(s.abonado_acumulado)
                       + ' <span class="text-muted fw-normal">/ '
-                      + money(Math.max(0, 4000 - Number(s.saldo_solicitud || 0) - Number(s.abonado_acumulado || 0)))
+                      + money(Math.max(0, creditoTarjeta - Number(s.saldo_solicitud || 0) - Number(s.abonado_acumulado || 0)))
                       + '</span></td></tr>'
                     : '')
                 + '   <tr><td class="text-muted">Km del crédito</td><td class="text-end">' + km + '</td></tr>'
@@ -568,6 +570,7 @@
             // cuando algo falla y recorrerlo rompe en silencio.
             solicitudes  = Array.isArray(resp.solicitudes) ? resp.solicitudes : [];
             puedeResolver = !!resp.puedeResolver;
+            creditoTarjeta = Number(resp.credito) || 0;
             contar();
             pintar();
         }).fail(function () {
@@ -681,15 +684,11 @@
             // saldo_solicitud haría proponer de nuevo el abono completo.
             var saldoActual = Number(sol.saldo_solicitud || 0) + yaAbonado;
 
-            // Crédito estándar de una tarjeta. Mismo valor que usa verPlaca() en
-            // js/global/vehiculos.js y la constante CREDITO_TARJETA de acciones_gas.php:
-            // si cambia, cambiar en los tres.
-            var CREDITO_TARJETA = 4000;
-
-            // Por defecto se propone completar la tarjeta a $4,000, que es el caso normal.
-            // Ojo: lo que se captura es el ABONO, no el saldo final, así que el default es
-            // la diferencia. Si la tarjeta ya trae 4,000 o más no se propone nada.
-            var abonoSugerido = Math.max(0, CREDITO_TARJETA - saldoActual);
+            // Por defecto se propone completar la tarjeta al crédito estándar
+            // (creditoTarjeta, lo manda el servidor), que es el caso normal. Ojo: lo que se
+            // captura es el ABONO, no el saldo final, así que el default es la diferencia.
+            // Si la tarjeta ya trae el crédito completo o más no se propone nada.
+            var abonoSugerido = Math.max(0, creditoTarjeta - saldoActual);
 
             // Fecha de respuesta: se propone la actual y solo se manda si la cambian; sin
             // cambios el servidor guarda NOW(), igual que antes. Formato datetime-local.
@@ -716,7 +715,7 @@
                         ? 'Ya se abonaron <b>' + money(yaAbonado) + '</b> a esta solicitud. Saldo actual '
                         : 'Saldo actual ')
                 +   money(saldoActual)
-                +   '. Por defecto se completa a ' + money(CREDITO_TARJETA)
+                +   '. Por defecto se completa a ' + money(creditoTarjeta)
                 +   '; si abonas menos, la solicitud queda como <b>parcialidad</b> y sigue en pendientes. '
                 +   'La tarjeta queda en '
                 +   '<span id="swalResultado" class="fw-semibold">' + money(saldoActual + abonoSugerido) + '</span>.</div>'

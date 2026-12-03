@@ -54,10 +54,13 @@ function verPlaca(selectVehiculo, inputKm, saldo) {
                 // Referencia para confirmarSaltoKm (js/global/utils.js) al guardar.
                 $('#' + inputKm).data('ultimoKm', r.kmMax != null ? parseInt(r.kmMax, 10) : 0);
                 $('#gasActual').val(r.gasolina_actual != null ? r.gasolina_actual : '');
-                // Monto = saldo que arrastra la carga anterior; si no hay saldo previo
-                // o quedó en 0, la tarjeta arranca con el crédito de 4000.
+                // Monto = saldo real de la tarjeta, aunque sea 0 o negativo. Antes, con
+                // saldo 0 se mostraban $4,000 y el servidor lo tomaba como una recarga que
+                // nadie aprobó. Sin ciclo de tarjeta (null) va el crédito estándar, que
+                // manda el servidor: con ese abre registraGas el primer ciclo.
                 var saldoPrev = parseFloat(r.saldo);
-                $('#monto').val((isNaN(saldoPrev) || saldoPrev <= 0) ? 4000 : saldoPrev);
+                if (isNaN(saldoPrev)) saldoPrev = parseFloat(r.credito_tarjeta);
+                $('#monto').val(isNaN(saldoPrev) ? '' : saldoPrev.toFixed(2));
             }
         });
     }

@@ -144,9 +144,9 @@ function registrarGas(kmConfirmado) {
     // nunca se evalúan: sin esto los campos vacíos se enviaban en silencio. Se nombra
     // cuál falta en vez de un "faltan campos" genérico.
     var faltantes = [];
-    if ($('#pagos').val() === '' || isNaN(parseFloat($('#pagos').val()))) faltantes.push('Pagos');
-    if (!$('#fechaCarga').val())                                          faltantes.push('Fecha de carga');
-    if ($('#kmActualGas').val() === '')                                   faltantes.push('Km actual');
+    if ($.trim($('#pagos').val()) === '') faltantes.push('Pagos');
+    if (!$('#fechaCarga').val())          faltantes.push('Fecha de carga');
+    if ($('#kmActualGas').val() === '')   faltantes.push('Km actual');
 
     if (faltantes.length) {
         Swal.fire({
@@ -158,12 +158,13 @@ function registrarGas(kmConfirmado) {
         return;
     }
 
-    // Tope por carga: el crédito de la tarjeta es de $4,000; más que eso es un error de
-    // captura (30/11/2026 se registró una de $12,000). El servidor valida lo mismo.
-    // Se limpia igual que en calcularSaldo() por si escribieron "$" o comas.
-    var pagosNum = parseFloat($('#pagos').val().replace(/[^0-9.-]+/g, ''));
-    if (pagosNum > 4000) {
-        Swal.fire({ icon: 'warning', title: 'Importe inválido', text: 'El importe de la carga no puede ser mayor a $4,000.', confirmButtonText: 'Aceptar' })
+    // "1,500" y "$1,500.50" valen (limpiarImporte); "abc" o 0 no. El servidor aplica la
+    // misma regla y además el tope: el importe no puede pasar del saldo de la tarjeta.
+    // Ese tope no se adelanta aquí con #monto porque #monto es el saldo de HOY, y una
+    // carga atrasada se valida contra el crédito de su fecha, que puede tener más.
+    var pagosNum = limpiarImporte($('#pagos').val());
+    if (isNaN(pagosNum) || pagosNum <= 0) {
+        Swal.fire({ icon: 'warning', title: 'Importe inválido', text: 'Escribe el importe como número mayor a 0, por ejemplo 1500 o 1,500.50.', confirmButtonText: 'Aceptar' })
             .then(function () { $('#pagos').trigger('focus').trigger('select'); });
         return;
     }
@@ -212,9 +213,9 @@ function registrarGas(kmConfirmado) {
 }
 
 function _enviarRegistroGas(id_vehiculo) {
-    var monto       = $('#monto').val();
-    var pagos       = $('#pagos').val();
-    var saldo       = $('#saldo').val();
+    // Se manda el número ya limpio ("1,500" → 1500). Monto y saldo no viajan: los
+    // calcula el servidor con el saldo real de la tarjeta.
+    var pagos       = limpiarImporte($('#pagos').val());
     var fecha_carga = $('#fechaCarga').val();
     var km_actual   = $('#kmActualGas').val();
     // Cliente y OT/OV son opcionales: si el usuario escribió en el campo de cliente pero
@@ -227,7 +228,7 @@ function _enviarRegistroGas(id_vehiculo) {
         url: 'acciones_gas.php',
         method: 'POST',
         dataType: 'json',
-        data: { accion: 'registraGas', id_vehiculo: id_vehiculo, monto: monto, pagos: pagos, saldo: saldo,
+        data: { accion: 'registraGas', id_vehiculo: id_vehiculo, pagos: pagos,
                 fecha_carga: fecha_carga, km_actual: km_actual, id_cliente: id_cliente, ot: ot },
         success: function (resp) {
             // jQuery entra aquí con cualquier HTTP 200, incluso cuando el servidor
@@ -235,21 +236,28 @@ function _enviarRegistroGas(id_vehiculo) {
             // diciendo "¡Guardado!" aunque el INSERT hubiera fallado.
             if (!resp || resp.status !== 'success') {
                 botonGuardando(false);
+                // motivo 'saldo' o 'importe': el problema es el importe, así que se
+                // regresa el foco a #pagos para corregirlo sin buscar el campo.
+                var motivo = resp && resp.motivo;
                 Swal.fire({
-                    icon: 'error',
-                    title: 'No se registró la carga',
+                    icon: motivo ? 'warning' : 'error',
+                    title: motivo === 'saldo' ? 'Importe mayor al saldo'
+                         : motivo === 'importe' ? 'Importe inválido'
+                         : 'No se registró la carga',
                     text: (resp && resp.message) ? resp.message : 'El servidor rechazó el registro.',
                     confirmButtonText: 'Aceptar'
+                }).then(function () {
+                    if (motivo) $('#pagos').trigger('focus').trigger('select');
                 });
                 return;
             }
 
             // Se avisa con el saldo VIGENTE de la tarjeta que regresa el servidor. Con una
-            // carga atrasada el del formulario no sirve: el servidor recalcula el crédito
+            // carga atrasada el saldo de la fila no sirve: el servidor recalcula el crédito
             // en orden de fecha (recalcularSaldosCiclo en acciones_gas.php).
             var saldoNum = (resp.saldo_tarjeta !== null && resp.saldo_tarjeta !== undefined)
                 ? parseFloat(resp.saldo_tarjeta)
-                : (parseFloat(saldo) || 0);
+                : (parseFloat(resp.saldo) || 0);
             var avisoRecalculo = resp.recalculado
                 ? '<br><span class="small text-muted">Es de una fecha anterior: se recalculó el saldo del crédito.</span>'
                 : '';
@@ -344,9 +352,27 @@ function botonGuardando(activo) {
     }
 }
 
+/**
+ * Importe capturado a número, o NaN si no es un importe.
+ *
+ * Misma regla que normalizarImporte() en includes/api_bootstrap.php: ignora "$" y
+ * espacios, acepta coma de miles ("1,500", "12,345.50") y coma decimal con 1 o 2
+ * dígitos ("1500,5"). Antes se mandaba el texto tal cual y el servidor guardaba
+ * pagos = 0 cuando traía coma.
+ */
+function limpiarImporte(v) {
+    var s = String(v == null ? '' : v).replace(/[\s$]+/g, '');
+    if (s === '') return NaN;
+    if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, '');
+    else if (/^\d+,\d{1,2}$/.test(s))         s = s.replace(',', '.');
+    if (!/^(\d+(\.\d*)?|\.\d+)$/.test(s)) return NaN;
+    return Math.round(parseFloat(s) * 100) / 100;
+}
+
 function calcularSaldo() {
-    var monto = parseFloat($('#monto').val().replace(/[^0-9.-]+/g, ''));
-    var pagos = parseFloat($('#pagos').val().replace(/[^0-9.-]+/g, ''));
+    // #monto lo llena verPlaca() con el saldo del servidor y puede ser negativo.
+    var monto = parseFloat(String($('#monto').val()).replace(/[^0-9.-]+/g, ''));
+    var pagos = limpiarImporte($('#pagos').val());
     if (isNaN(monto)) monto = 0;
     if (isNaN(pagos)) pagos = 0;
     var saldo = monto - pagos;

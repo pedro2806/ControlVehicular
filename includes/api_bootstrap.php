@@ -236,6 +236,50 @@ function saldoActualTarjeta($conn, $id_vehiculo) {
 }
 
 /**
+ * Crédito estándar de una tarjeta de gasolina: el tope al que se repone.
+ *
+ * Es también el saldo con el que arranca el primer ciclo de un vehículo que nunca ha
+ * tenido crédito registrado. Las vistas lo reciben del servidor (tomaKm → verPlaca,
+ * consultarSolicitudesGas → validar_recargas, obtenerHistorialGas y misSolicitudesGas →
+ * historial_gasolina): no repetir el número en JS. Vivía en acciones_gas.php y estaba
+ * copiado a mano en tres vistas.
+ */
+const CREDITO_TARJETA = 4000;
+
+/**
+ * Importe capturado (texto del formulario) a número, o null si no es un importe.
+ *
+ * #pagos es un input de texto y la gente escribe "1,500" o "$1,500.50". El servidor lo
+ * pasaba por is_numeric(), que con la coma da falso, y guardaba la carga con pagos = 0:
+ * una carga fantasma que no descontaba nada del crédito.
+ *
+ * Acepta:
+ *   - "$" y espacios, que se ignoran;
+ *   - coma de miles: "1,500", "12,345.50";
+ *   - coma decimal con 1 o 2 dígitos: "1500,5", "1500,50".
+ * Cualquier otra cosa ("abc", "1.500,50", "1,50,0", "-100") es inválida. La misma regla
+ * está en limpiarImporte() de js/global/gas.js.
+ *
+ * @return float|null redondeado a 2 decimales, como DECIMAL(10,2).
+ */
+function normalizarImporte($v) {
+    if ($v === null) return null;
+    if (is_int($v) || is_float($v)) return round((float) $v, 2);
+
+    $s = preg_replace('/[\s$]+/u', '', (string) $v);
+    if ($s === '') return null;
+
+    if (preg_match('/^\d{1,3}(,\d{3})+(\.\d*)?$/', $s)) {
+        $s = str_replace(',', '', $s);
+    } elseif (preg_match('/^\d+,\d{1,2}$/', $s)) {
+        $s = str_replace(',', '.', $s);
+    }
+    if (!preg_match('/^(\d+(\.\d*)?|\.\d+)$/', $s)) return null;
+
+    return round((float) $s, 2);
+}
+
+/**
  * El nuevo check-in de un vehículo cierra el préstamo anterior.
  *
  * Ya no hay check-out (CapturaCheckOut y checkOutQR no los llama nadie): un préstamo

@@ -37,6 +37,8 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
                     <!-- Filtros: mismos que el historial de siniestros -->
                     <div class="card shadow-sm mb-4">
                         <div class="card-body py-3">
+                            <!-- Filtro de equipo: solo se dibuja para quien tiene gente a cargo. -->
+                            <div id="filtroEquipo" class="d-none mb-2"></div>
                             <div class="row g-2 align-items-end">
                                 <div class="col-6 col-md-3">
                                     <label for="fDesde" class="form-label mb-1 small fw-semibold">Desde</label>
@@ -180,6 +182,11 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
     /** Llena el selector con los vehículos que realmente aparecen en el feed. */
     function llenarFiltroVehiculos(lista) {
         var vistos = {}, $sel = $('#fVehiculo');
+        // El feed se recarga al cambiar el filtro de equipo: se parte de cero para no
+        // duplicar opciones ni dejar las de la selección anterior.
+        reiniciarSelectBuscable('fVehiculo');
+        $sel.find('option').not('[value=""]').remove();
+        $sel.val('');
         lista.forEach(function (a) {
             if (!a.id_vehiculo || vistos[a.id_vehiculo]) return;
             vistos[a.id_vehiculo] = true;
@@ -192,6 +199,7 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
     function renderFeed(items) {
         var $cont = $('#feedAnomalias').empty();
         if (!items.length) {
+            llenarFiltroVehiculos([]);
             $('#noResultados').show();
             $('#badgeTotal').text('0 anomalías');
             return;
@@ -248,7 +256,7 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
             url: 'acciones_anomalias.php',
             type: 'POST',
             dataType: 'json',
-            data: { accion: 'obtenerFeedAnomalias' }
+            data: { accion: 'obtenerFeedAnomalias', equipo: filtroEquipo() }
         }).done(function (resp) {
             // Array.isArray antes de iterar: las acciones_*.php devuelven un objeto de
             // error cuando algo falla, y recorrerlo rompe en silencio.
@@ -261,6 +269,8 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
 
     $(document).ready(function () {
         cargar();
+        // Filtro "Ver" de un jefe (includes/alcance_equipo.php).
+        montarFiltroEquipo('#filtroEquipo', cargar);
         $('#buscadorFeed').on('input', filtrarFeed);
         $('#fDesde, #fHasta, #fVehiculo').on('change', filtrarFeed);
         $('#btnLimpiarFiltros').on('click', function () {

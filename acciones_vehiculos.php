@@ -49,8 +49,10 @@ function puedeVerHistorialVehiculo($conn, $noEmpleado, $id_usuario, $id_vehiculo
     $stmt->execute();
     $prestado = (bool) $stmt->get_result()->fetch_assoc();
     $stmt->close();
+    if ($prestado) return true;
 
-    return $prestado;
+    // Vehículo de alguien de su gente (organigrama, includes/alcance_equipo.php).
+    return in_array(intval($id_vehiculo), alcanceEquipo($conn, $noEmpleado)['vehiculos'], true);
 }
 
 // ============================== LISTADO ==============================

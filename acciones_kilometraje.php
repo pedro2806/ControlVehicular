@@ -366,7 +366,7 @@ if ($accion == 'consultarCheckins') {
     // api_bootstrap ya normalizó id_usuario desde id_usuarioL. Sin id no se consulta:
     // hay préstamos con id_usuario = 0 y un usuario sin id empataría con ellos.
     $idU = intval($_COOKIE['id_usuario'] ?? 0);
-    if (!$verTodos && $idU <= 0) {
+    if ((!$verTodos || filtroEquipoPost() === 'mio') && $idU <= 0) {
         echo json_encode(['status' => 'error', 'message' => 'Tu sesión expiró. Vuelve a iniciar sesión.']);
         exit;
     }
@@ -391,14 +391,22 @@ if ($accion == 'consultarCheckins') {
     }
 
     // Del préstamo solo se ve desde el día en que inició, nada del historial anterior.
-    $filtroUsuario = "";
-    if (!$verTodos) {
-        $filtroUsuario = " AND (av.id_usuario = ?
+    $propio = "(av.id_usuario = ?
                 OR av.id_vehiculo IN (SELECT id_vehiculo FROM inventario WHERE id_usuario = ? OR id_us_asignado = ?)
                 OR EXISTS (SELECT 1 FROM prestamos p
                            WHERE p.id_vehiculo = av.id_vehiculo AND p.id_usuario = ?
                              AND p.estatus IN ('AUTORIZADO', 'EN CURSO')
-                             AND av.fecha_actividad >= DATE(p.fecha_inc_prestamo))) ";
+                             AND av.fecha_actividad >= DATE(p.fecha_inc_prestamo)))";
+
+    // Equipo por organigrama (includes/alcance_equipo.php): un jefe ve además todos los
+    // check-ins de los vehículos de su gente, de quien sea.
+    $alc = alcanceEquipo($conn, $_COOKIE['noEmpleado'] ?? '', filtroEquipoPost());
+    $filtroUsuario = "";
+    if ($alc['modo'] === 'rama') {
+        $filtroUsuario = " AND av.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) . " ";
+    } elseif ($alc['modo'] === 'mio' || !$verTodos) {
+        $equipoSql = $alc['vehiculos'] ? " OR av.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) : "";
+        $filtroUsuario = " AND ($propio $equipoSql) ";
         $tipos .= "iiii";
         array_push($params, $idU, $idU, $idU, $idU);
     }

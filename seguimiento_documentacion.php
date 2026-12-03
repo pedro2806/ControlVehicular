@@ -68,6 +68,8 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
                         <div class="col-xl-12 col-lg-12">
                             <h1 class="h3 mb-0 text-black-800">Documentación</h1>
                             <br>
+                            <!-- Filtro de equipo: solo se dibuja para quien tiene gente a cargo. -->
+                            <div id="filtroEquipo" class="d-none mb-3"></div>
                             <!-- CONTENEDOR INFO AUTO --> 
                             <div id="placaSeleccionada" class="alert alert-info" style="display: none;"></div>                             
                             <div class="card shadow mb-4">                                
@@ -150,8 +152,11 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
                         sortDescending: ": activar para ordenar la columna de manera descendente"
                     }
                 }
-            });            
+            });
             documentacionXvehiculo();
+
+            // Filtro "Ver" de un jefe (includes/alcance_equipo.php).
+            montarFiltroEquipo('#filtroEquipo', function () { documentacionXvehiculo(); });
         });
 
         // Seleccionar Vehículo
@@ -180,7 +185,7 @@ if ($_COOKIE['noEmpleado'] == '' || $_COOKIE['noEmpleado'] == null) {
             $.ajax({
                 type: "POST",
                 url: 'acciones_ver_registros',
-                data: { accion: 'verDocumentacionXVehiculo', id_vehiculo: id_vehiculo },
+                data: { accion: 'verDocumentacionXVehiculo', id_vehiculo: id_vehiculo, equipo: filtroEquipo() },
                 dataType: "json",
                 success: function(respuesta) {
                     var TablaRegistrosDocumentacion = $('#TablaRegistrosDocumentacion').DataTable();

@@ -2,10 +2,13 @@
 // Vista pura: sin conn.php y sin consultas. La sesión la valida menu.php. La ven todos
 // los usuarios, y qué registros recibe cada quien lo decide 'consultarCheckins' en
 // acciones_kilometraje.php: verTodosVehiculo ve toda la flota; el resto, lo suyo, lo de
-// sus vehículos y lo del vehículo que tenga en préstamo desde que éste inició.
+// sus vehículos y lo del vehículo que tenga en préstamo desde que éste inició. Un jefe ve
+// además los vehículos de toda su gente (organigrama, includes/alcance_equipo.php) y
+// tiene el filtro "Ver" para acotar a una persona o rama.
 //
-// El combo de vehículos solo lista los propios (llenaTVehiculosAsignados). Los registros
-// de un vehículo prestado salen en "Todos" y se encuentran con el buscador por placa.
+// El combo de vehículos lista los propios y los del equipo (llenaTVehiculosAsignados con
+// modo=ver). Los registros de un vehículo prestado salen en "Todos" y se encuentran con el
+// buscador por placa.
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -36,6 +39,8 @@
 
                     <div class="card shadow mb-3">
                         <div class="card-body py-3">
+                            <!-- Filtro de equipo: solo se dibuja para quien tiene gente a cargo. -->
+                            <div id="filtroEquipo" class="d-none mb-2"></div>
                             <div class="row g-2 align-items-end">
                                 <div class="col-6 col-md-3">
                                     <label for="fDesde" class="form-label mb-1 small fw-semibold">Desde</label>
@@ -230,7 +235,13 @@
         $('#badgeTotal').text(mostradas + ' registros');
     }
 
+    // Número de la última consulta pedida. La consulta tarda varios segundos y con el filtro
+    // de equipo es fácil pedir otra antes de que llegue la anterior: sin esto, una respuesta
+    // vieja que llegaba tarde pisaba la tabla con datos de otra selección.
+    var consultaActual = 0;
+
     function cargar() {
+        var miConsulta = ++consultaActual;
         $('#tablaCheckins tbody').html('<tr><td colspan="9" class="text-center py-4"><i class="fas fa-spinner fa-spin"></i></td></tr>');
         $.ajax({
             url: 'acciones_kilometraje.php',
@@ -240,9 +251,11 @@
                 accion: 'consultarCheckins',
                 desde: $('#fDesde').val(),
                 hasta: $('#fHasta').val(),
-                id_vehiculo: $('#fVehiculo').val()
+                id_vehiculo: $('#fVehiculo').val(),
+                equipo: filtroEquipo()
             },
             success: function (resp) {
+                if (miConsulta !== consultaActual) return;   // ya se pidió otra
                 if (!resp || resp.status !== 'success') {
                     $('#tablaCheckins tbody').empty();
                     // El permiso lo decide el servidor. Si no lo tiene, no se le deja una
@@ -265,6 +278,7 @@
                 pintar();
             },
             error: function () {
+                if (miConsulta !== consultaActual) return;
                 $('#tablaCheckins tbody').empty();
                 Swal.fire({ icon: 'error', title: 'Error', text: 'No se pudieron cargar los check-ins.' });
             }
@@ -283,33 +297,50 @@
         if (esFecha(params.get('desde'))) $('#fDesde').val(params.get('desde'));
         if (esFecha(params.get('hasta'))) $('#fHasta').val(params.get('hasta'));
 
-        // Lista de vehículos para el filtro. Se reutiliza la acción que ya existe.
-        $.ajax({
-            url: 'AccionesCheckVehiculo.php',
-            method: 'POST',
-            dataType: 'json',
-            data: { opcion: 'llenaTVehiculosAsignados', cookieNoEmpleado: getCookie('noEmpleado') },
-            success: function (data) {
-                if (!Array.isArray(data)) return;
-                data.forEach(function (v) {
-                    // etiquetaVehiculo (js/global/vehiculos.js) agrega el nombre del
-                    // usuario, que es como la gente identifica los autos y además lo
-                    // vuelve buscable desde el campo de arriba.
-                    $('#fVehiculo').append($('<option>').val(v.id).text(etiquetaVehiculo(v)));
-                });
-                // Después de llenarlo: el buscador guarda la lista de opciones y hay
-                // que hacerlo cuando ya están todas.
-                hacerSelectBuscable('fVehiculo', 'Buscar placa, modelo o usuario...');
-                // El vehículo se preselecciona AQUÍ y no antes: el <select> se llena por
-                // AJAX, así que ponerle un valor antes de que existan las opciones no
-                // hace nada. Se recarga para aplicar el filtro.
-                if (vURL) {
-                    if ($('#fVehiculo option[value="' + vURL + '"]').length) {
-                        $('#fVehiculo').val(vURL);
-                    }
-                    cargar();
+        // Lista de vehículos para el filtro. Se reutiliza la acción que ya existe; con
+        // modo=ver incluye los vehículos del equipo según el filtro "Ver".
+        // alTerminar: lo que se hace cuando ya están las opciones (puede ser null).
+        function cargarVehiculos(alTerminar) {
+            reiniciarSelectBuscable('fVehiculo');
+            $('#fVehiculo').html('<option value="0">Todos</option>');
+            $.ajax({
+                url: 'AccionesCheckVehiculo.php',
+                method: 'POST',
+                dataType: 'json',
+                data: { opcion: 'llenaTVehiculosAsignados', modo: 'ver', equipo: filtroEquipo() },
+                success: function (data) {
+                    if (!Array.isArray(data)) return;
+                    data.forEach(function (v) {
+                        // etiquetaVehiculo (js/global/vehiculos.js) agrega el nombre del
+                        // usuario, que es como la gente identifica los autos y además lo
+                        // vuelve buscable desde el campo de arriba.
+                        $('#fVehiculo').append($('<option>').val(v.id).text(etiquetaVehiculo(v)));
+                    });
+                    // Después de llenarlo: el buscador guarda la lista de opciones y hay
+                    // que hacerlo cuando ya están todas.
+                    hacerSelectBuscable('fVehiculo', 'Buscar placa, modelo o usuario...');
+                    if (alTerminar) alTerminar();
                 }
+            });
+        }
+
+        cargarVehiculos(function () {
+            // El vehículo se preselecciona AQUÍ y no antes: el <select> se llena por
+            // AJAX, así que ponerle un valor antes de que existan las opciones no
+            // hace nada. Se recarga para aplicar el filtro.
+            if (vURL) {
+                if ($('#fVehiculo option[value="' + vURL + '"]').length) {
+                    $('#fVehiculo').val(vURL);
+                }
+                cargar();
             }
+        });
+
+        // Al cambiar de persona o rama, la lista de vehículos y los registros cambian juntos
+        // (el vehículo elegido podría no ser de la nueva selección, por eso vuelve a "Todos").
+        montarFiltroEquipo('#filtroEquipo', function () {
+            cargarVehiculos(null);
+            cargar();
         });
 
         // Con ?v= la carga la dispara el callback de arriba, ya con el vehículo puesto;

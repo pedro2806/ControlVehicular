@@ -64,6 +64,8 @@ if ($stmtAcc) {
                 <!-- Begin Page Content -->
                 <div class="container-fluid">
                     <h1 class="h3 mb-3 text-black-800">Consulta de Check List</h1>
+                    <!-- Filtro de equipo: solo se dibuja para quien tiene gente a cargo. -->
+                    <div id="filtroEquipo" class="d-none mb-3"></div>
                     <div class="row" name="DivVehiculosAsignados" id="DivVehiculosAsignados">
                         <div class="col-12">
                             <div class="table-responsive">
@@ -172,6 +174,13 @@ if ($stmtAcc) {
     $(document).ready(function () {
         llenaTVehiculosAsignados(); //LLENAR TABLA DE VEHICULOS ASIGNADOS
 
+        // Filtro "Ver" de un jefe: al cambiarlo se vuelve a la lista con los vehículos de
+        // esa persona o rama (includes/alcance_equipo.php).
+        montarFiltroEquipo('#filtroEquipo', function () {
+            seleccionarOtroVehiculo();
+            llenaTVehiculosAsignados();
+        });
+
         $('#TVehiculosAsignados').DataTable({
             destroy: true,
             paging: true,
@@ -245,13 +254,13 @@ if ($stmtAcc) {
     });
 
     function llenaTVehiculosAsignados() {
-            var opcion = "llenaTVehiculosAsignados";                                        
-            var cookieNoEmpleado = getCookie('noEmpleado');                     
+            // modo=ver: es pantalla de consulta, así que la lista incluye los vehículos del
+            // equipo de un jefe. El noEmpleado ya no viaja en el POST: el servidor usa la cookie.
             $.ajax({
-                url: 'AccionesCheckVehiculo.php', 
+                url: 'AccionesCheckVehiculo.php',
                 method: 'POST',
                 dataType: 'json', //TIPO DE DATO JSON
-                data:{opcion, cookieNoEmpleado}, 
+                data: { opcion: 'llenaTVehiculosAsignados', modo: 'ver', equipo: filtroEquipo() },
                 success: function(registros) {                    
                     var table = $('#TVehiculosAsignados').DataTable();
                     
@@ -279,8 +288,11 @@ if ($stmtAcc) {
                     });
 
                     // Poblar el select de área (solo visible para usuarios con acceso total)
-                    if (tieneAccesoTotal) {
+                    if (tieneAccesoTotal && Array.isArray(registros)) {
                         var areas = [...new Set(registros.map(function(r){ return r.area; }).filter(Boolean))].sort();
+                        // El select de área vuelve a "Todas": también hay que quitar su
+                        // búsqueda de la columna, o la tabla recargada seguiría filtrada.
+                        table.column(7).search('').draw();
                         var sel = $('#filtroArea').val('');
                         sel.find('option:not(:first)').remove();
                         areas.forEach(function(area) {

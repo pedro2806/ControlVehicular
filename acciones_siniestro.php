@@ -127,9 +127,28 @@ if ($accion == "consultarInventario") {
         $stmtReg->close();
     }
 
+    // Equipo por organigrama (includes/alcance_equipo.php). Solo cuando la pantalla es de
+    // consulta y manda modo=ver (Historial de Cargas): esta lista también alimenta los
+    // selects de captura (siniestro, mantenimiento, documentación) y ahí no se amplía.
+    $alc = (($_POST['modo'] ?? '') === 'ver')
+        ? alcanceEquipo($conn, $noEmpleado, filtroEquipoPost())
+        : ['modo' => 'todo', 'vehiculos' => []];
+    $camposInv = "inv.id_vehiculo, inv.placa, inv.modelo, inv.marca, inv.color, inv.anio, inv.usuario";
+
     // Solo vehículos activos en todas las variantes: los dados de baja solo se consultan
     // en la pantalla de Vehículos. Esta lista alimenta los selects de siete pantallas.
-    if ($infAdicional === 'TODAS') {
+    if ($alc['modo'] === 'rama') {
+        $sqlConsultaVehiculos = "SELECT $camposInv FROM inventario inv
+                                 WHERE inv.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) . " AND inv.estatus = 'Activo'
+                                 ORDER BY inv.placa";
+    } elseif ($alc['modo'] === 'mio') {
+        $sqlConsultaVehiculos = "SELECT $camposInv FROM inventario inv
+                                 WHERE (inv.id_us_asignado = $id_usuario OR inv.id_usuario = $id_usuario) AND inv.estatus = 'Activo'
+                                 UNION
+                                 SELECT $camposInv FROM prestamos p
+                                 INNER JOIN inventario inv ON p.id_vehiculo = inv.id_vehiculo
+                                 WHERE p.id_usuario = $id_usuario AND p.estatus= 'AUTORIZADO' AND inv.estatus = 'Activo'";
+    } elseif ($infAdicional === 'TODAS') {
         $sqlConsultaVehiculos = "SELECT id_vehiculo, placa, modelo, marca, color, anio, usuario FROM inventario WHERE estatus = 'Activo' ORDER BY placa";
     } else {
         $areas = [];
@@ -169,6 +188,12 @@ if ($accion == "consultarInventario") {
                                 FROM inventario inv
                                 INNER JOIN mess_rrhh.usuarios us ON inv.id_usuario = us.id_usuario
                                 WHERE us.departamento IN ($deptosEsc) AND inv.estatus = 'Activo'";
+        }
+
+        if ($alc['vehiculos']) {
+            $sqlConsultaVehiculos .= " UNION
+                                SELECT $camposInv FROM inventario inv
+                                WHERE inv.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) . " AND inv.estatus = 'Activo'";
         }
     }
 
@@ -267,13 +292,19 @@ if ($accion == "obtenerFeedSiniestros") {
     // Solo siniestros de vehículos activos, también para quien ve todo: los dados de baja
     // solo se consultan en la pantalla de Vehículos.
     $whereClause = "WHERE inv.estatus = 'Activo'";
-    if (!$verTodos) {
+    // Equipo por organigrama (includes/alcance_equipo.php): un jefe ve además los
+    // siniestros de los vehículos de su gente.
+    $alc = alcanceEquipo($conn, $noEmpleado, filtroEquipoPost());
+    if ($alc['modo'] === 'rama') {
+        $whereClause .= " AND s.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']);
+    } elseif ($alc['modo'] === 'mio' || !$verTodos) {
         $idU = intval($id_usuario);
-        $whereClause .= " AND s.id_vehiculo IN (
+        $equipoSql = $alc['vehiculos'] ? " OR s.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) : "";
+        $whereClause .= " AND (s.id_vehiculo IN (
             SELECT inv.id_vehiculo FROM inventario inv WHERE inv.id_us_asignado = $idU OR inv.id_usuario = $idU
             UNION
             SELECT p.id_vehiculo FROM prestamos p WHERE p.id_usuario = $idU AND p.estatus = 'AUTORIZADO'
-        )";
+        ) $equipoSql)";
     }
 
     $sql = "SELECT s.id_siniestro, s.fecha, s.hora, s.fecha_registro,

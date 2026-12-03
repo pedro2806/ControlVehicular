@@ -88,12 +88,11 @@ if ($accion == "consultarPrestamos") {
         $estatusStr = "'" . implode("','", $estatusArray) . "'";
         $esPendiente = (count($estatusArray) === 1 && $estatusArray[0] === 'PENDIENTE');
 
-        // Detectar si es jefe por jerarquía (sin depender de cookie rol)
-        $stmtJefe = $conn->prepare("SELECT 1 FROM mess_rrhh.usuarios WHERE jefe = ? LIMIT 1");
-        $stmtJefe->bind_param("s", $noEmpleado);
-        $stmtJefe->execute();
-        $esJefe = $stmtJefe->get_result()->num_rows > 0;
-        $stmtJefe->close();
+        // Jefe por organigrama, en cascada (includes/alcance_equipo.php). Antes solo contaban
+        // los subordinados directos; ahora toda su gente hacia abajo.
+        $idU = intval($id_usuario);
+        $alc = alcanceEquipo($conn, $noEmpleado, filtroEquipoPost());
+        $esJefe = $alc['esJefe'];
 
         // Tercera vía: acceso especial al historial completo, para quien necesita verlo
         // sin ser jefe de nadie (la jerarquía de arriba no lo cubre). Se valida en servidor.
@@ -109,17 +108,31 @@ if ($accion == "consultarPrestamos") {
         // correlacionada dentro del SELECT, así que no se puede hacer aquí en SQL.
         $camposExtra = $esPendiente ? "" : ", prest.notas_jefe, prest.id_usuario, prest.fecha_entrega";
 
+        // 'mio' habilita los botones de autorizar en la vista: sigue siendo solo para los
+        // préstamos de vehículos propios, aunque ahora se vean también los del equipo.
         $propiedadCol = ($esJefe || $verTodosPrestamos)
-            ? ", CASE WHEN inv.id_usuario = $id_usuario THEN 'mio' ELSE 'otro' END AS propiedad_vehiculo"
+            ? ", CASE WHEN inv.id_usuario = $idU THEN 'mio' ELSE 'otro' END AS propiedad_vehiculo"
             : "";
 
-        if ($verTodosPrestamos) {
+        // Lo propio: lo que pidió y, si es jefe, lo que piden de sus vehículos (como antes).
+        $propio = $esJefe
+            ? "(prest.id_usuario = $idU OR prest.id_vehiculo IN (SELECT id_vehiculo FROM inventario WHERE id_usuario = $idU))"
+            : "prest.id_usuario = $idU";
+        // Lo del equipo: lo que pide su gente (antes solo los directos) y los préstamos de
+        // los vehículos de su gente.
+        $equipoSql = "prest.id_usuario IN " . listaEnterosSql($alc['usuarios'])
+                   . " OR prest.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']);
+
+        if ($alc['modo'] === 'rama') {
+            $whereRol = "($equipoSql)";
+        } elseif ($alc['modo'] === 'mio') {
+            $whereRol = $propio;
+        } elseif ($verTodosPrestamos) {
             $whereRol = "1 = 1";
         } elseif ($esJefe) {
-            $whereRol = "(prest.id_usuario IN (SELECT id_usuario FROM mess_rrhh.usuarios WHERE jefe = $noEmpleado UNION ALL SELECT $id_usuario)
-                        OR prest.id_vehiculo IN (SELECT id_vehiculo FROM inventario WHERE id_usuario = $id_usuario))";
+            $whereRol = "($propio OR $equipoSql)";
         } else {
-            $whereRol = "prest.id_usuario = $id_usuario";
+            $whereRol = $propio;
         }
 
         $sqlConsulta = "SELECT prest.id_prestamo, prest.id_vehiculo, inv.placa, inv.marca, inv.modelo, inv.color,

@@ -18,7 +18,10 @@ if (empty($_POST) && empty($_FILES) && intval($_SERVER['CONTENT_LENGTH'] ?? 0) >
 
 $opcion = $_POST['opcion'] ?? '';
 $id_usuario = $_COOKIE['id_usuario'] ?? null;
-$no_empleado = intval($_POST['cookieNoEmpleado'] ?? ($_COOKIE['noEmpleado'] ?? 0));
+// Solo de la cookie. Antes se aceptaba también por POST (cookieNoEmpleado) y tenía
+// prioridad: mandando el noEmpleado de otra persona se obtenía su lista, incluida la flota
+// completa si esa persona tenía verTodosVehiculo.
+$no_empleado = intval($_COOKIE['noEmpleado'] ?? 0);
 
 if ($opcion == "llenaTVehiculosAsignados") {
     $tieneAccesoTotal = false;
@@ -68,7 +71,22 @@ if ($opcion == "llenaTVehiculosAsignados") {
                     LIMIT 1
                 )";
 
-    if ($tieneAccesoTotal) {
+    // Equipo por organigrama (includes/alcance_equipo.php). Solo en las pantallas de
+    // consulta, que mandan modo=ver (Check-ins, Ver checklist). Esta misma lista alimenta
+    // pantallas de registro (checklist, QR) y ahí debe seguir siendo solo lo propio.
+    $alc = (($_POST['modo'] ?? '') === 'ver')
+        ? alcanceEquipo($conn, $no_empleado, filtroEquipoPost())
+        : ['modo' => 'todo', 'vehiculos' => []];
+    $equipoSql = $alc['vehiculos'] ? " OR i.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) : "";
+
+    if ($alc['modo'] === 'rama') {
+        $sql = "SELECT $campos, c.estatus as estatusChecklist
+                FROM inventario i
+                $joinUsuario
+                $joinChecklist
+                WHERE i.id_vehiculo IN " . listaEnterosSql($alc['vehiculos']) . " AND i.estatus = 'Activo'";
+        $stmtLista = $conn->prepare($sql);
+    } elseif ($tieneAccesoTotal && $alc['modo'] !== 'mio') {
         $sql = "SELECT $campos, c.estatus as estatusChecklist
                 FROM inventario i
                 $joinUsuario
@@ -83,7 +101,7 @@ if ($opcion == "llenaTVehiculosAsignados") {
                 FROM inventario i
                 $joinUsuario
                 $joinChecklist
-                WHERE (i.id_usuario = ? OR i.id_us_asignado = ?) AND i.estatus = 'Activo'";
+                WHERE (i.id_usuario = ? OR i.id_us_asignado = ? $equipoSql) AND i.estatus = 'Activo'";
         $stmtLista = $conn->prepare($sql);
         if ($stmtLista) {
             $idUsr = intval($id_usuario);

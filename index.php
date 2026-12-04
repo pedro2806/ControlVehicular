@@ -1,3 +1,8 @@
+<?php
+// Siembra la sesión de CV (Fase 1): auth.php hace session_start() aquí, antes
+// de cualquier salida. Solo inicia la sesión, no exige login en esta página.
+require_once __DIR__ . '/auth.php';
+?>
 <!DOCTYPE html>
 <html lang = "sp">
 <head>
@@ -116,6 +121,11 @@
             
             if($nr == 1)
             {
+                // Siembra la sesión de CV con el usuario validado (Fase 1).
+                // $noEmpleado viene de la fila de usuarios leída arriba.
+                $_SESSION['cv_noEmpleado'] = $noEmpleado;
+                $_SESSION['cv_ultima_actividad'] = time();
+
                  // $fila es el resultado de tu query SQL
                 $passwordIngresado = $pass;
                 $hashAlmacenado = $fila['hash_almacenado'];

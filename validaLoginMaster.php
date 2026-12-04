@@ -1,4 +1,8 @@
 <?php
+// Siembra la sesión de CV (Fase 1): auth.php hace session_start() aquí, antes
+// de cualquier echo, o la cabecera de PHPSESSID ya no puede salir (es el mismo
+// error que tenía el puente de incidencias con session_start() después del echo).
+require_once __DIR__ . '/auth.php';
 include 'conn.php';
 
 $accion = isset($_POST['accion']) ? $_POST['accion'] : '';
@@ -29,6 +33,11 @@ $usuario = isset($_POST['correoCV']) ? $_POST['correoCV'] : '';
     }
 
     if($nr == 1){
+
+        // Siembra la sesión de CV con el usuario validado (Fase 1). $noEmpleado
+        // viene de la fila de mess_rrhh.usuarios leída arriba.
+        $_SESSION['cv_noEmpleado'] = $noEmpleado;
+        $_SESSION['cv_ultima_actividad'] = time();
 
         if ($gps == "1") {            
             echo '<script>document.cookie = "gps=activo; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';

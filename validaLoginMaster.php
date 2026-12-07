@@ -39,18 +39,20 @@ $usuario = isset($_POST['correoCV']) ? $_POST['correoCV'] : '';
         $_SESSION['cv_noEmpleado'] = $noEmpleado;
         $_SESSION['cv_ultima_actividad'] = time();
 
+        // Cookies de CV: 8 h de inactividad (28800000 ms, Fase 1b). El
+        // auth.php las reemite en cada petición válida.
         if ($gps == "1") {            
-            echo '<script>document.cookie = "gps=activo; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+            echo '<script>document.cookie = "gps=activo; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
         } else {            
-            echo '<script>document.cookie = "gps=inactivo; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+            echo '<script>document.cookie = "gps=inactivo; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
         }
 
-        echo '<script>document.cookie = "id_usuario='.$id_usuario.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-        echo '<script>document.cookie = "nombredelusuario='.$nombreEmpleado.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-        echo '<script>document.cookie = "noEmpleado='.$noEmpleado.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-        echo '<script>document.cookie = "rol='.$rol.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-        echo '<script>document.cookie = "SesionLogin=LoginMaster; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-        echo '<script>document.cookie = "navSesion=Navegador; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+        echo '<script>document.cookie = "id_usuario='.$id_usuario.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+        echo '<script>document.cookie = "nombredelusuario='.$nombreEmpleado.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+        echo '<script>document.cookie = "noEmpleado='.$noEmpleado.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+        echo '<script>document.cookie = "rol='.$rol.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+        echo '<script>document.cookie = "SesionLogin=LoginMaster; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+        echo '<script>document.cookie = "navSesion=Navegador; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
         echo '<script>window.location.assign("inicio")</script>';
 
         echo json_encode(['success' => true]);

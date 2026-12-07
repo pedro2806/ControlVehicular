@@ -41,6 +41,16 @@
  *     - Vista normal -> header('Location: index.php?sesion=caducada')
  *       + fallback JS + exit. index.php lee ?sesion=caducada y muestra el aviso
  *       con SweetAlert2 (Fase 4).
+ *  6. Doble validación (Fase 1b, 2026-12-07, 8 h de inactividad): la cookie
+ *     noEmpleado de CV (path /ControlVehicular) TAMBIÉN debe existir y ser el
+ *     mismo número que la sesión. Las escrituras leen esa cookie
+ *     (p. ej. acciones_gas.php) y no tiene respaldo: si venció, guardarían sin
+ *     identidad, como las recargas "S/R" de noviembre. Las cookies de CV se
+ *     ponen al entrar con 8 h de vida (index.php y validaLoginMaster.php) y
+ *     cada petición válida las reemite con 8 h por delante, así que las 8 h
+ *     cuentan desde la última actividad, no desde el login. No se exige
+ *     id_usuario: hay altas sin id en RRHH y su sesión sí vale; su respaldo
+ *     (id_usuarioL -> id_usuario) ya vive en includes/sesion_cookies.php.
  *
  * Las claves de sesión llevan prefijo cv_ (cv_noEmpleado, cv_ultima_actividad)
  * para no chocar con las de loginMaster (noEmpleado, lm_ultima_actividad) si en
@@ -57,9 +67,9 @@
  * echo o header), por ejemplo en inicio.php (Fase 2):
  *   <?php require_once __DIR__ . '/auth.php'; cvRequireLogin(); ?>
  *
- * En esta fase (Fase 1) el archivo solo se crea y se siembra la sesión en los
- * dos puntos de entrada. Todavía NO se conecta en ninguna vista ni endpoint:
- * el comportamiento en producción no cambia.
+ * En esta fase (Fase 1 + Fase 1b) el archivo solo se crea y se siembra la sesión
+ * en los dos puntos de entrada. Todavía NO se conecta en ninguna vista ni
+ * endpoint: el comportamiento en producción no cambia.
  *
  * No emite salida en el camino feliz. No toca el login (index.php /
  * validaLoginMaster.php) salvo la siembra de la sesión, ni el cierre de sesión
@@ -67,6 +77,7 @@
  */
 
 define('CV_SESSION_LIFETIME', 43200); // 12 horas
+define('CV_COOKIE_LIFETIME', 28800);  // 8 horas de inactividad (Fase 1b)
 
 if (session_status() === PHP_SESSION_NONE) {
     ini_set('session.gc_maxlifetime', (string)CV_SESSION_LIFETIME);
@@ -100,6 +111,39 @@ function cvCerrarSesion(): void
     }
 }
 
+function cvCookieCVValida(string $noEmpleado): bool
+{
+    // Doble validación (Fase 1b): la cookie de CV también debe existir y ser
+    // el mismo número que la sesión. Las escrituras leen esa cookie
+    // (p. ej. acciones_gas.php) y no tiene respaldo: si venció, guardarían
+    // sin identidad, como las recargas "S/R" de noviembre.
+    // No se exige id_usuario: hay altas sin id en RRHH y su sesión sí vale;
+    // su respaldo (id_usuarioL -> id_usuario) ya vive en sesion_cookies.php.
+    $cv = trim((string)($_COOKIE['noEmpleado'] ?? ''));
+    return $cv !== '' && ctype_digit($cv) && $cv === $noEmpleado;
+}
+
+function cvRefrescarCookiesCV(string $noEmpleado): void
+{
+    // 8 h de INACTIVIDAD, no desde el login: cada petición válida reemite
+    // las cookies de identidad de CV con 8 h por delante. Sin esto, las 8 h
+    // contarían desde el login y sacarían al usuario en mitad del trabajo.
+    // Solo se reemiten las dos que usa la identidad para guardar; el resto
+    // (nombre, rol, gps, ...) conserva el valor del login.
+    if (headers_sent()) return;
+    $expira = time() + CV_COOKIE_LIFETIME;
+    setcookie('noEmpleado', $noEmpleado, ['expires' => $expira, 'path' => '/ControlVehicular', 'samesite' => 'Lax']);
+    $_COOKIE['noEmpleado'] = $noEmpleado;
+    $idL = trim((string)($_COOKIE['id_usuarioL'] ?? ''));
+    if ($idL !== '' && ctype_digit($idL) && intval($idL) > 0) {
+        // La *L manda, igual que en sesion_cookies.php.
+        setcookie('id_usuario', $idL, ['expires' => $expira, 'path' => '/ControlVehicular', 'samesite' => 'Lax']);
+        $_COOKIE['id_usuario'] = $idL;
+    } elseif (isset($_COOKIE['id_usuario']) && trim((string)$_COOKIE['id_usuario']) !== '') {
+        setcookie('id_usuario', (string)$_COOKIE['id_usuario'], ['expires' => $expira, 'path' => '/ControlVehicular', 'samesite' => 'Lax']);
+    }
+}
+
 function cvNoEmpleado(): string
 {
     $ahora = time();
@@ -120,7 +164,14 @@ function cvNoEmpleado(): string
             cvCerrarSesion();
             return '';
         }
+        // Doble validación (ver regla 6): sin la cookie de CV, o con otro
+        // número, la sesión ya no vale aunque el login siga vivo.
+        if (!cvCookieCVValida($noEmpleado)) {
+            cvCerrarSesion();
+            return '';
+        }
         $_SESSION['cv_ultima_actividad'] = $ahora;
+        cvRefrescarCookiesCV($noEmpleado);
         return $noEmpleado;
     }
 
@@ -129,8 +180,16 @@ function cvNoEmpleado(): string
     // sí tiene vencimiento. La cookie sin sufijo no se acepta (ver regla 4).
     $desdeCookie = trim((string)($_COOKIE['noEmpleadoL'] ?? ''));
     if ($desdeCookie !== '' && ctype_digit($desdeCookie)) {
+        // La doble validación también aplica al respaldo: si las cookies
+        // de CV ya vencieron, no se restaura la sesión aunque el login
+        // siga vivo; se va al login con mensaje.
+        if (!cvCookieCVValida($desdeCookie)) {
+            cvCerrarSesion();
+            return '';
+        }
         $_SESSION['cv_noEmpleado'] = $desdeCookie;
         $_SESSION['cv_ultima_actividad'] = $ahora;
+        cvRefrescarCookiesCV($desdeCookie);
         return $desdeCookie;
     }
 

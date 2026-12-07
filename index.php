@@ -137,21 +137,23 @@ require_once __DIR__ . '/auth.php';
                 }
 
                 /*if ($gps == "1") {                    
-                    echo '<script>document.cookie = "gps=activo; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+                    echo '<script>document.cookie = "gps=activo; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
                 } else {                    
-                    echo '<script>document.cookie = "gps=inactivo; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+                    echo '<script>document.cookie = "gps=inactivo; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
                 }*/
 
-                echo '<script>document.cookie = "id_usuario='.$id_usuario.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-                echo '<script>document.cookie = "nombredelusuario='.$nombreEmpleado.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-                echo '<script>document.cookie = "noEmpleado='.$noEmpleado.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
-                echo '<script>document.cookie = "rol='.$rol.';expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+                // Cookies de CV: 8 h de inactividad (28800000 ms, Fase 1b). El
+                // auth.php las reemite en cada petición válida.
+                echo '<script>document.cookie = "id_usuario='.$id_usuario.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+                echo '<script>document.cookie = "nombredelusuario='.$nombreEmpleado.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+                echo '<script>document.cookie = "noEmpleado='.$noEmpleado.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
+                echo '<script>document.cookie = "rol='.$rol.';expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
                 
                 if($_GET['status'] == '1')
                 {
-                    echo '<script>document.cookie = "navSesion=appMovil; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+                    echo '<script>document.cookie = "navSesion=appMovil; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
                 }else{
-                    echo '<script>document.cookie = "navSesion=Navegador; expires=" + new Date(Date.now() + 99900000).toUTCString() + ";SameSite=Lax;";</script>';
+                    echo '<script>document.cookie = "navSesion=Navegador; expires=" + new Date(Date.now() + 28800000).toUTCString() + ";SameSite=Lax;";</script>';
                 }
 
                 $redirect = $_POST['redirect'] ?? '';

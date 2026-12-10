@@ -1,6 +1,18 @@
 <IfModule mod_rewrite.c>
 RewriteEngine on
 
+# Archivos del repo que no son del sitio. Produccion se actualiza con git pull, asi que
+# todo lo que este en el repo queda servido; estos se respondian con 200:
+# - .md: CLAUDE.md describe la auth por cookies, los accesos especiales y el webshell.
+# - .ini: token.ini trae el token de INEGI. PHP lo lee del disco (parse_ini_file en
+#   calcular_ruta.php), no por HTTP, asi que bloquearlo no le afecta.
+# - Archivos que empiezan con punto (.gitignore). Solo el nombre del archivo, no las
+#   carpetas: /.well-known/... (validacion de certificados) sigue pasando.
+# Con RewriteRule [F] (403) y no con <FilesMatch> + Require: mod_rewrite ya funciona en
+# este .htaccess en produccion; Require necesita AllowOverride AuthConfig, que no esta
+# comprobado alli, y si falta Apache responde 500 en todo el sistema.
+RewriteRule (\.(md|ini)$|(^|/)\.[^/]*$) - [F,NC]
+
 # Produccion siempre por HTTPS. Por http la geolocalizacion esta bloqueada en todos los
 # navegadores: Chrome sube solo a https y por eso no se nota, pero Safari se queda en
 # http y la niega sin preguntar (ningun ajuste del telefono lo arregla).

@@ -40,12 +40,15 @@ function confirmarSaltoKm(kmNuevo, kmUltimo, continuar, alCorregir) {
         return;
     }
     var fmt = function (n) { return n.toLocaleString('es-MX'); };
+    // Textos de la retro del 10/12/2026: encabezado sin pregunta, el último km como dato
+    // aparte y la distancia como "Diferencia".
     Swal.fire({
         icon: 'warning',
-        title: '¿El kilometraje es correcto?',
-        html: 'Capturaste <b>' + fmt(nuevo) + ' km</b> y el último registro del vehículo es <b>'
-            + fmt(ultimo) + ' km</b> (' + fmt(nuevo - ultimo) + ' km más).'
-            + '<br>Revisa que no tenga un dígito de más.',
+        title: 'Verifica el kilometraje',
+        html: 'Capturaste <b>' + fmt(nuevo) + ' km</b>.'
+            + '<br>El último km registrado es: <b>' + fmt(ultimo) + ' km</b>.'
+            + '<p class="mt-3 mb-1">Diferencia: <b>' + fmt(nuevo - ultimo) + ' km</b></p>'
+            + 'Verifica que no tenga un dígito de más.',
         showCancelButton: true,
         confirmButtonText: 'Sí, es correcto',
         cancelButtonText: 'Corregir',

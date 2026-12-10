@@ -164,19 +164,7 @@ function ultimaLecturaKm($conn, $id_vehiculo, $hasta = null) {
     //                  resulta de DATE(fecha_registro), y se usa fecha_carga: la buena
     //   carga vieja en lote -> fecha_registro es de otro día, se queda fecha_carga
     $stmt = $conn->prepare(
-        "SELECT km, fuente FROM (
-             SELECT km_actual AS km, fecha_actividad AS f, 'checkin' AS fuente
-               FROM actividad_vehiculo WHERE id_vehiculo = ? AND km_actual > 0
-             UNION ALL
-             SELECT km_actual AS km,
-                    CASE WHEN DATE(fecha_registro) = fecha_carga THEN fecha_registro
-                         ELSE CAST(fecha_carga AS DATETIME) END AS f,
-                    'carga' AS fuente
-               FROM carga_gasolina    WHERE id_vehiculo = ? AND km_actual > 0
-             UNION ALL
-             SELECT km AS km, fecha AS f, 'checkin' AS fuente
-               FROM kilometrajes      WHERE id_vehiculo = ? AND km > 0
-         ) t
+        "SELECT km, fuente FROM (" . sqlLecturasKm() . ") t
          WHERE (? IS NULL OR t.f <= ?)
          ORDER BY t.f DESC, t.km DESC
          LIMIT 1"
@@ -188,6 +176,93 @@ function ultimaLecturaKm($conn, $id_vehiculo, $hasta = null) {
     $stmt->close();
 
     return $row ? ['km' => intval($row['km']), 'fuente' => $row['fuente']] : null;
+}
+
+/**
+ * Todas las lecturas de km de un vehículo (check-ins, cargas y kilometrajes) con su fecha
+ * (f) y fuente: 'checkin' o 'carga'. Lleva tres `?` con el id del vehículo. La fecha de
+ * las cargas sigue el CASE explicado en ultimaLecturaKm(); la comparten las dos
+ * funciones para que no puedan dar lecturas distintas.
+ */
+function sqlLecturasKm(): string {
+    return "SELECT km_actual AS km, fecha_actividad AS f, 'checkin' AS fuente
+              FROM actividad_vehiculo WHERE id_vehiculo = ? AND km_actual > 0
+            UNION ALL
+            SELECT km_actual AS km,
+                   CASE WHEN DATE(fecha_registro) = fecha_carga THEN fecha_registro
+                        ELSE CAST(fecha_carga AS DATETIME) END AS f,
+                   'carga' AS fuente
+              FROM carga_gasolina    WHERE id_vehiculo = ? AND km_actual > 0
+            UNION ALL
+            SELECT km AS km, fecha AS f, 'checkin' AS fuente
+              FROM kilometrajes      WHERE id_vehiculo = ? AND km > 0";
+}
+
+/**
+ * La lectura de km inmediatamente anterior y la inmediatamente posterior a $fecha
+ * ('Y-m-d H:i:s'), de todas las fuentes.
+ *
+ * Sirve para revisar que el km de una carga corresponda con lo que el vehículo tenía
+ * registrado en esa fecha. Una carga capturada con fecha atrasada (UMD269K: la del
+ * 26/10/2026 se capturó el 05/11) se aceptaba sin compararla con las lecturas de esos
+ * días, y dejaba "km que baja" entre los check-ins. Las lecturas con la misma fecha
+ * exacta no cuentan: no se sabe cuál fue primero.
+ *
+ * Las lecturas a las 00:00 del MISMO día de la carga no cuentan como "antes": kilometrajes
+ * guarda solo el día (todas sus filas están a las 00:00) con el km de un check-in que pudo
+ * ser más tarde que la carga, y daría una alerta falsa. Las de días anteriores, y las de
+ * días posteriores para "después", sí sirven.
+ *
+ * @return array{antes:?array{km:int,fecha:string,fuente:string},despues:?array{km:int,fecha:string,fuente:string}}
+ */
+function lecturasKmAlrededor($conn, $id_vehiculo, $fecha) {
+    $res = ['antes' => null, 'despues' => null];
+    $id = intval($id_vehiculo);
+    if ($id <= 0 || !$fecha) return $res;
+
+    // Antes: la más reciente (con empate, la mayor). Después: la más antigua (con empate,
+    // la menor). Así, con lecturas repetidas, se compara contra la más estricta.
+    $consultas = [
+        'antes'   => ["WHERE t.f < ? AND NOT (DATE(t.f) = DATE(?) AND TIME(t.f) = '00:00:00')
+                       ORDER BY t.f DESC, t.km DESC LIMIT 1", [$fecha, $fecha]],
+        'despues' => ["WHERE t.f > ? ORDER BY t.f ASC, t.km ASC LIMIT 1", [$fecha]],
+    ];
+    foreach ($consultas as $clave => [$filtro, $fechas]) {
+        $stmt = $conn->prepare("SELECT km, f, fuente FROM (" . sqlLecturasKm() . ") t $filtro");
+        if (!$stmt) { error_log("lecturasKmAlrededor: prepare falló - " . $conn->error); continue; }
+        $stmt->bind_param("iii" . str_repeat("s", count($fechas)), $id, $id, $id, ...$fechas);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if ($row) $res[$clave] = ['km' => intval($row['km']), 'fecha' => $row['f'], 'fuente' => $row['fuente']];
+    }
+    return $res;
+}
+
+/**
+ * ¿El km de una carga no corresponde con lo que el vehículo tenía registrado en su fecha?
+ *
+ * null si cuadra. Si no, las lecturas de lecturasKmAlrededor() contra las que no cuadra
+ * (la que sí cuadra va en null):
+ *   - antes:   el km es menor que la lectura anterior. El odómetro no baja.
+ *   - despues: el km es mayor que la lectura siguiente, o queda más de 10,000 km por
+ *              debajo de ella. Lo segundo suele ser un dígito de menos: en UNF497E una
+ *              carga del 03/11/2026 se capturó con fecha 03/10 y 22,118 km (el ticket decía
+ *              291,502). Con esa fecha el vehículo no tenía ninguna lectura anterior, así
+ *              que la comparación con "antes" no la veía, y el recorrido del crédito salió
+ *              "Sin dato". 10,000 km es el mismo tope con el que detalleCicloTarjeta()
+ *              (acciones_gas.php) descarta ese recorrido: un crédito rinde del orden de
+ *              1,500 km.
+ *
+ * @return array{antes:?array,despues:?array}|null
+ */
+function kmNoCuadraConFecha($conn, $id_vehiculo, $fecha, $km) {
+    $alrededor = lecturasKmAlrededor($conn, $id_vehiculo, $fecha);
+    $antes   = $alrededor['antes'];
+    $despues = $alrededor['despues'];
+    if ($antes && $km >= $antes['km']) $antes = null;
+    if ($despues && $km <= $despues['km'] && $despues['km'] - $km <= 10000) $despues = null;
+    return ($antes || $despues) ? ['antes' => $antes, 'despues' => $despues] : null;
 }
 
 /**

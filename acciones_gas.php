@@ -757,15 +757,43 @@ $fecha_registro = isset($_POST['fecha_registro']) ? $_POST['fecha_registro'] : n
         // el servidor con el mismo saldo con el que se valida.
         $disponible = saldoDisponibleParaCarga($conn, $idVeh, $cicloAtrasada);
         if ($pagosNum - $disponible > 0.005) {
+            // Textos de la retro del 10/12/2026: saldo, importe y con quién verificar la
+            // solicitud. El front arma el aviso con saldo_disponible e importe; message va
+            // como texto plano por si se muestra tal cual. Con una carga atrasada el saldo
+            // es el del crédito de esa fecha, no el de hoy, y así se dice.
             $fmt = function ($v) { return '$' . number_format($v, 2); };
             echo json_encode(["status" => "error", "motivo" => "saldo",
-                              "message" => "El importe (" . $fmt($pagosNum) . ") es mayor al saldo de la tarjeta"
-                                         . ($esAtrasada ? " en esa fecha" : "") . " (" . $fmt($disponible) . "). "
-                                         . "Si la tarjeta se recargó, solicita la reposición; cuando se apruebe podrás registrar la carga."]);
+                              "message" => ($esAtrasada ? "Tu saldo en esa fecha era: " : "Tu saldo actual es: ")
+                                         . $fmt($disponible) . ". Tu recarga actual: " . $fmt($pagosNum) . ". "
+                                         . "Verifica el estatus de tu solicitud con Ana Victoria.",
+                              "saldo_disponible" => round($disponible, 2),
+                              "importe"          => round($pagosNum, 2),
+                              "atrasada"         => $esAtrasada]);
             exit;
         }
         $montoNum = $disponible;
         $saldoNum = round($disponible - $pagosNum, 2);
+
+        // El km tiene que caber entre lo que el vehículo tenía registrado justo antes y justo
+        // después de la fecha de la carga. Antes no se comparaba: una carga capturada con
+        // fecha atrasada entraba con cualquier km (UMD269K, octubre 2026) y una del día con
+        // un km menor al último, también. Tampoco uno muy por debajo de la lectura siguiente
+        // (un dígito de menos, UNF497E): ver kmNoCuadraConFecha() en includes/api_bootstrap.php.
+        // No bloquea, avisa: el error puede estar en la otra lectura (un check-in con km
+        // inflado), así que el usuario corrige o confirma, y al confirmar el front reenvía
+        // con km_confirmado=1. Va después de las validaciones que rechazan, para no pedir
+        // confirmar algo que de todos modos no se guardaría, y antes de resolver el ciclo,
+        // que ya escribe.
+        if (($_POST['km_confirmado'] ?? '') !== '1') {
+            $noCuadra = kmNoCuadraConFecha($conn, $idVeh, $fechaLimpia, $km);
+            if ($noCuadra) {
+                echo json_encode(["status" => "confirmar", "motivo" => "km_fecha",
+                                  "message" => "El km no corresponde con lo registrado en esa fecha.",
+                                  "km" => $km, "fecha" => $fechaLimpia,
+                                  "antes" => $noCuadra['antes'], "despues" => $noCuadra['despues']]);
+                exit;
+            }
+        }
 
         // $fechaLimpia ya viene con hora. Antes era solo Y-m-d y aquí se le pegaba
         // ' 00:00:00' para que ciclos_tarjeta.fecha_inicio (DATETIME) la aceptara;

@@ -212,7 +212,9 @@ function registrarGas(kmConfirmado) {
     });
 }
 
-function _enviarRegistroGas(id_vehiculo) {
+// kmFechaConfirmado: true cuando el usuario ya confirmó un km que no corresponde con lo
+// registrado en la fecha de la carga (respuesta 'confirmar' / 'km_fecha' del servidor).
+function _enviarRegistroGas(id_vehiculo, kmFechaConfirmado) {
     // Se manda el número ya limpio ("1,500" → 1500). Monto y saldo no viajan: los
     // calcula el servidor con el saldo real de la tarjeta.
     var pagos       = limpiarImporte($('#pagos').val());
@@ -229,8 +231,18 @@ function _enviarRegistroGas(id_vehiculo) {
         method: 'POST',
         dataType: 'json',
         data: { accion: 'registraGas', id_vehiculo: id_vehiculo, pagos: pagos,
-                fecha_carga: fecha_carga, km_actual: km_actual, id_cliente: id_cliente, ot: ot },
+                fecha_carga: fecha_carga, km_actual: km_actual, id_cliente: id_cliente, ot: ot,
+                km_confirmado: kmFechaConfirmado === true ? 1 : 0 },
         success: function (resp) {
+            // El km no cabe entre las lecturas de antes y después de la fecha de la carga:
+            // no se guardó nada. Se corrige o se confirma y se reenvía.
+            if (resp && resp.status === 'confirmar' && resp.motivo === 'km_fecha') {
+                botonGuardando(false);
+                confirmarKmFechaGas(resp,
+                    function () { botonGuardando(true); _enviarRegistroGas(id_vehiculo, true); },
+                    function () { $('#kmActualGas').trigger('focus').trigger('select'); });
+                return;
+            }
             // jQuery entra aquí con cualquier HTTP 200, incluso cuando el servidor
             // respondió {"status":"error"}. Sin esta comprobación el modal se cerraba
             // diciendo "¡Guardado!" aunque el INSERT hubiera fallado.
@@ -239,14 +251,28 @@ function _enviarRegistroGas(id_vehiculo) {
                 // motivo 'saldo' o 'importe': el problema es el importe, así que se
                 // regresa el foco a #pagos para corregirlo sin buscar el campo.
                 var motivo = resp && resp.motivo;
-                Swal.fire({
+                var aviso = {
                     icon: motivo ? 'warning' : 'error',
                     title: motivo === 'saldo' ? 'Importe mayor al saldo'
                          : motivo === 'importe' ? 'Importe inválido'
                          : 'No se registró la carga',
                     text: (resp && resp.message) ? resp.message : 'El servidor rechazó el registro.',
                     confirmButtonText: 'Aceptar'
-                }).then(function () {
+                };
+                // Saldo insuficiente: saldo, importe y con quién verificar la solicitud, en
+                // renglones (retro del 10/12/2026). Con una carga atrasada el saldo es el del
+                // crédito de esa fecha.
+                if (motivo === 'saldo' && resp.saldo_disponible !== undefined) {
+                    var dinero = function (n) {
+                        return '$' + Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    };
+                    delete aviso.text;
+                    aviso.html = (resp.atrasada ? 'Tu saldo en esa fecha era: ' : 'Tu saldo actual es: ')
+                               + '<b>' + dinero(resp.saldo_disponible) + '</b>'
+                               + '<br>Tu recarga actual: <b>' + dinero(resp.importe) + '</b>'
+                               + '<p class="mt-3 mb-0">Verifica el estatus de tu solicitud con Ana Victoria.</p>';
+                }
+                Swal.fire(aviso).then(function () {
                     if (motivo) $('#pagos').trigger('focus').trigger('select');
                 });
                 return;
@@ -350,6 +376,81 @@ function botonGuardando(activo) {
         btn.disabled = false;
         if (btn.dataset.textoOriginal) btn.innerHTML = btn.dataset.textoOriginal;
     }
+}
+
+/**
+ * Aviso de km que no corresponde con lo registrado en la fecha de la carga.
+ *
+ * resp viene de registraGas: km y fecha de la carga, y antes / despues, las lecturas (km,
+ * fecha, fuente) con las que no cuadra, según kmNoCuadraConFecha
+ * (includes/api_bootstrap.php): menor que la anterior, mayor que la siguiente, o más de
+ * 10,000 km por debajo de la siguiente (un dígito de menos). Como confirmarSaltoKm
+ * (utils.js), no bloquea: el error puede estar en la otra lectura. continuar() si
+ * confirma, alCorregir() si elige corregir.
+ *
+ * Textos de la retro del 10/12/2026: el título es el problema y no lleva preguntas, la
+ * distancia va como "Diferencia", y las lecturas se pintan como línea de tiempo con el
+ * registro en medio (borde rojo).
+ */
+function confirmarKmFechaGas(resp, continuar, alCorregir) {
+    var fmtKm = function (n) { return (parseInt(n, 10) || 0).toLocaleString('es-MX') + ' km'; };
+    // 'Y-m-d H:i:s' → 'dd/mm/aaaa hh:mm'. A las 00:00 solo el día: las lecturas de
+    // kilometrajes no guardan hora.
+    var fmtFecha = function (f) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(f || ''));
+        if (!m) return String(f || '');
+        return m[3] + '/' + m[2] + '/' + m[1] + (m[4] + m[5] === '0000' ? '' : ' ' + m[4] + ':' + m[5]);
+    };
+    var km = parseInt(resp.km, 10) || 0;
+    var antes = resp.antes, despues = resp.despues;
+
+    // El título y la diferencia salen del problema principal: la lectura anterior si no
+    // cuadra (el odómetro no baja); si no, la siguiente, por arriba o muy por debajo.
+    var titulo, contra;
+    if (antes) {
+        titulo = 'El km es menor al registro anterior';
+        contra = antes;
+    } else if (km > despues.km) {
+        titulo = 'El km es mayor al registro siguiente';
+        contra = despues;
+    } else {
+        titulo = 'El km es mucho menor al registro siguiente';
+        contra = despues;
+    }
+
+    // Línea de tiempo: la lectura anterior y/o la siguiente que no cuadran, con el registro
+    // que se captura en medio (borde rojo). Siempre el mismo formato, venga una lectura o
+    // las dos. Columnas fijas (etiqueta | fecha | km): la etiqueta con ancho fijo deja las
+    // fechas alineadas aunque "Antes", "Registro" y "Después" midan distinto.
+    var fila = function (etiqueta, fecha, kmFila, resaltar) {
+        return '<div style="display:grid;grid-template-columns:5.5em 1fr auto;align-items:center;gap:8px;padding:6px 10px;margin-bottom:6px;border-radius:6px;'
+             + 'border:' + (resaltar ? '2px solid var(--danger)' : '1px solid var(--border)') + '">'
+             + '<b>' + etiqueta + '</b>'
+             + '<span style="color:var(--text-muted)">' + fmtFecha(fecha) + '</span>'
+             + '<b>' + fmtKm(kmFila) + '</b></div>';
+    };
+    var html = '<div class="text-start">'
+             + (antes ? fila('Antes', antes.fecha, antes.km, false) : '')
+             + fila('Registro', resp.fecha, km, true)
+             + (despues ? fila('Después', despues.fecha, despues.km, false) : '')
+             + '</div>'
+             + '<p class="mt-3 mb-1">Diferencia: <b>' + fmtKm(Math.abs(contra.km - km)) + '</b></p>'
+          + 'Verifica el km y la fecha de la carga.';
+
+    Swal.fire({
+        icon: 'warning',
+        title: titulo,
+        html: html,
+        showCancelButton: true,
+        confirmButtonText: 'Sí, es correcto',
+        cancelButtonText: 'Corregir',
+        reverseButtons: true,
+        focusCancel: true,
+        returnFocus: false
+    }).then(function (r) {
+        if (r.isConfirmed) continuar();
+        else if (typeof alCorregir === 'function') alCorregir();
+    });
 }
 
 /**

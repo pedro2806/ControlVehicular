@@ -141,20 +141,24 @@ function obtenerCoordsCliente(mysqli $conn, int $id_cliente): ?array {
     return ['lat' => floatval($r['lat']), 'lng' => floatval($r['lng'])];
 }
 
-/** Sedes MESS (cacheadas). Cada una con su radio en km (default 3). */
+/**
+ * Sedes MESS (cacheadas). Cada una con su radio en km (default 3) y la nave de RRHH
+ * (mess_rrhh.nave.idNave) que regresa a ella, o null si ninguna.
+ */
 function obtenerSedes(mysqli $conn): array {
     static $sedes = null;
     if ($sedes !== null) return $sedes;
     $sedes = [];
-    $r = @$conn->query("SELECT id, nombre, lat, lng, radio_km FROM sedes");
+    $r = @$conn->query("SELECT id, nombre, id_nave, lat, lng, radio_km FROM sedes");
     if ($r) {
         while ($s = $r->fetch_assoc()) {
             $sedes[] = [
-                'id'     => intval($s['id']),
-                'nombre' => $s['nombre'],
-                'lat'    => floatval($s['lat']),
-                'lng'    => floatval($s['lng']),
-                'radio'  => floatval($s['radio_km']) > 0 ? floatval($s['radio_km']) : 3.0,
+                'id'      => intval($s['id']),
+                'nombre'  => $s['nombre'],
+                'id_nave' => $s['id_nave'] !== null ? intval($s['id_nave']) : null,
+                'lat'     => floatval($s['lat']),
+                'lng'     => floatval($s['lng']),
+                'radio'   => floatval($s['radio_km']) > 0 ? floatval($s['radio_km']) : 3.0,
             ];
         }
     }
@@ -162,27 +166,11 @@ function obtenerSedes(mysqli $conn): array {
 }
 
 /**
- * Nave de RRHH (mess_rrhh.nave.idNave) -> sede con coordenadas (sedes.id).
- *
- * RRHH tiene 17 naves y solo 7 tienen sede con coordenadas. Las que no están aquí
- * (Messen, Conmed, Nave 26, Valeo, CMA, SJR, CDMX, León, DCM) y los usuarios sin nave
- * usan la sede más cercana al punto del check-in. Si se da de alta una sede nueva en
- * `sedes`, agregar aquí su nave.
- */
-const NAVE_A_SEDE = [
-    1  => 1,   // Mess            -> Nave Principal Qro
-    6  => 2,   // SFG             -> Nave SFG Qro
-    5  => 3,   // San Luis Potosí -> Nave SLP
-    4  => 4,   // Zona Norte      -> Nave MTY
-    8  => 5,   // Aguascalientes  -> Nave AGS
-    16 => 6,   // Guadalajara     -> Nave Guadalajara
-    13 => 6,   // Jalisco         -> Nave Guadalajara
-    14 => 7,   // Nave 6          -> Nave 6 (dada de alta el 27/10/2026)
-];
-
-/**
- * Sede a la que "vuelve" un usuario con el botón "Volver a la sede": la de su nave de
- * RRHH o, si su nave no tiene sede, la más cercana al punto del check-in.
+ * Sede a la que "vuelve" un usuario con el botón "Volver a la sede": la que tiene su
+ * nave de RRHH en `sedes.id_nave` o, si su nave no tiene sede, la más cercana al punto
+ * del check-in. Cada nave apunta a una sola sede (llave única); las que no están en
+ * `sedes` y los usuarios sin nave usan la más cercana. Para una sede nueva basta con
+ * darla de alta en `sedes` con su id_nave.
  *
  * La nave se busca por noEmpleado y no por id_usuario, que no es único (hay ids
  * duplicados entre personas distintas en mess_rrhh.usuarios).
@@ -204,9 +192,9 @@ function sedeDeRegreso(mysqli $conn, int $noEmpleado, float $lat, float $lng): ?
         $idNave = intval($row['nave'] ?? 0);
     }
 
-    if (isset(NAVE_A_SEDE[$idNave])) {
+    if ($idNave > 0) {
         foreach ($sedes as $s) {
-            if ($s['id'] === NAVE_A_SEDE[$idNave]) {
+            if ($s['id_nave'] === $idNave) {
                 return ['id' => $s['id'], 'nombre' => $s['nombre'], 'lat' => $s['lat'], 'lng' => $s['lng'], 'fuente' => 'nave'];
             }
         }
